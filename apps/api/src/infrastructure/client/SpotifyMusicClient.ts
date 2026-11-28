@@ -1,11 +1,28 @@
+import { IMusicPlatformClient } from '@/application/ports/music/IMusicPlatformClient';
+import { ISpotifyMusicClient } from '@/application/ports/spotify/ISpotifyMusicClient';
+import { MusicMatchingService } from '@/domain/services/MusicMatchingService';
 import { logger } from '@/infrastructure/logger';
-import { SearchCandidatesParams, SpotifyCreatePlaylistResponse, SpotifySearchResponse, SpotifySearchResult, SpotifyTrack } from '@/types/spotify';
-import { SpotifyTrackCandidateDTO } from '@harmonia/shared';
-import { ISpotifyMusicClient } from '../../application/ports/spotify/ISpotifyMusicClient';
-import { MusicMatchingService } from '../../domain/services/MusicMatchingService';
+import {
+  SearchCandidatesParams,
+  SpotifyCreatePlaylistResponse,
+  SpotifySearchResponse,
+  SpotifySearchResult,
+  SpotifyTrack,
+} from '@/types/spotify';
+import {
+  CreatePlaylistParams,
+  ServiceProvider,
+  SpotifyTrackCandidateDTO,
+  TrackSearchQuery,
+  UnifiedPlaylistInfo,
+  UnifiedTrack,
+  UnifiedTrackCandidate,
+  UnifiedTrackMatch,
+} from '@harmonia/shared';
 
+export class SpotifyMusicClient implements ISpotifyMusicClient, IMusicPlatformClient {
+  readonly provider = ServiceProvider.SPOTIFY;
 
-export class SpotifyMusicClient implements ISpotifyMusicClient {
   private mapTrackToCandidate(track: SpotifyTrack, matchScore: number): SpotifyTrackCandidateDTO {
     return {
       trackId: track.id,
@@ -55,6 +72,93 @@ export class SpotifyMusicClient implements ISpotifyMusicClient {
 
     const data = (await response.json()) as SpotifySearchResponse;
     return data.tracks?.items || [];
+  }
+
+  async getPlaylistInfo(playlistId: string, accessToken: string): Promise<UnifiedPlaylistInfo> {
+    const response = await fetch(`https://api.spotify.com/v1/playlists/${playlistId}`, {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+    });
+
+    if (!response.ok) {
+      throw new Error(`Failed to fetch Spotify playlist: ${await response.text()}`);
+    }
+
+    const data = (await response.json()) as {
+      id: string;
+      name: string;
+      description?: string | null;
+      tracks?: { total: number };
+      external_urls?: { spotify?: string };
+      owner?: { display_name?: string };
+    };
+
+    return {
+      id: data.id,
+      title: data.name,
+      description: data.description ?? null,
+      itemCount: data.tracks?.total ?? 0,
+      url: data.external_urls?.spotify ?? `https://open.spotify.com/playlist/${data.id}`,
+      channelOrOwner: data.owner?.display_name ?? null,
+    };
+  }
+
+  async getPlaylistTracks(playlistId: string, accessToken: string): Promise<UnifiedTrack[]> {
+    const tracks: UnifiedTrack[] = [];
+    let nextUrl: string | null = `https://api.spotify.com/v1/playlists/${playlistId}/tracks?limit=50`;
+
+    while (nextUrl) {
+      const response = await fetch(nextUrl, {
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
+      });
+
+      if (!response.ok) {
+        throw new Error(`Failed to fetch Spotify playlist tracks: ${await response.text()}`);
+      }
+
+      const data = (await response.json()) as {
+        items?: Array<{
+          track?: {
+            id: string;
+            uri: string;
+            name: string;
+            artists?: Array<{ name: string }>;
+            album?: {
+              name?: string;
+              images?: Array<{ url: string }>;
+            };
+            duration_ms?: number;
+            external_urls?: { spotify?: string };
+            external_ids?: { isrc?: string };
+          };
+        }>;
+        next?: string | null;
+      };
+
+      for (const item of data.items || []) {
+        if (!item.track || !item.track.id) continue;
+        const track = item.track;
+        tracks.push({
+          id: track.id,
+          uri: track.uri,
+          title: track.name,
+          artist: track.artists?.map((a) => a.name).join(', ') || 'Unknown',
+          album: track.album?.name,
+          durationMs: track.duration_ms,
+          imageUrl: track.album?.images?.[0]?.url ?? null,
+          channelOrOwner: track.artists?.[0]?.name ?? null,
+          externalUrl: track.external_urls?.spotify,
+          isrc: track.external_ids?.isrc,
+        });
+      }
+
+      nextUrl = data.next ?? null;
+    }
+
+    return tracks;
   }
 
   async searchCandidates(params: SearchCandidatesParams, accessToken: string): Promise<SpotifyTrackCandidateDTO[]> {
@@ -189,7 +293,85 @@ export class SpotifyMusicClient implements ISpotifyMusicClient {
     return candidates.sort((a, b) => b.matchScore - a.matchScore);
   }
 
-  async searchTrack(youtubeTitle: string, channelTitle: string, accessToken: string): Promise<SpotifySearchResult | null> {
+  async searchTrack(
+    queryOrTitle: TrackSearchQuery | string,
+    accessTokenOrChannelTitle: string,
+    legacyAccessToken?: string
+  ): Promise<UnifiedTrackMatch | SpotifySearchResult | null> {
+    if (typeof queryOrTitle === 'object') {
+      return this.searchTrackGeneric(queryOrTitle, accessTokenOrChannelTitle);
+    }
+
+    return this.searchTrackLegacy(queryOrTitle, accessTokenOrChannelTitle, legacyAccessToken!);
+  }
+
+  private async searchTrackGeneric(
+    query: TrackSearchQuery,
+    accessToken: string
+  ): Promise<UnifiedTrackMatch | null> {
+    let spotifyQuery = query.rawQuery;
+    if (!spotifyQuery) {
+      if (query.title && query.artist) {
+        spotifyQuery = `track:"${query.title}" artist:"${query.artist}"`;
+      } else {
+        spotifyQuery = [query.artist, query.title].filter(Boolean).join(' ');
+      }
+    }
+
+    let tracks = await this.fetchSpotifyTracksByQuery(spotifyQuery, 5, accessToken);
+
+    if ((!tracks || tracks.length === 0) && query.artist && query.title) {
+      const fallbackQuery = `${query.artist} ${query.title}`.trim();
+      tracks = await this.fetchSpotifyTracksByQuery(fallbackQuery, 5, accessToken);
+    }
+
+    if (!tracks || tracks.length === 0) {
+      return null;
+    }
+
+    let bestMatch: UnifiedTrackMatch | null = null;
+    let bestScore = 0;
+
+    for (const track of tracks) {
+      const score = MusicMatchingService.calculateMatchScore(
+        {
+          title: query.title,
+          artist: query.artist || null,
+        },
+        {
+          name: track.name,
+          artists: track.artists || [],
+        }
+      );
+
+      if (score > bestScore) {
+        bestScore = score;
+        bestMatch = {
+          trackId: track.id,
+          uri: track.uri,
+          title: track.name,
+          artist: track.artists?.[0]?.name ?? 'Unknown',
+          album: track.album?.name ?? 'Unknown',
+          matchScore: score,
+          durationMs: track.duration_ms,
+          imageUrl: track.album?.images?.[0]?.url ?? null,
+          externalUrl: track.external_urls?.spotify,
+        };
+      }
+    }
+
+    if (bestMatch && bestMatch.matchScore > 0.6) {
+      return bestMatch;
+    }
+
+    return null;
+  }
+
+  private async searchTrackLegacy(
+    youtubeTitle: string,
+    channelTitle: string,
+    accessToken: string
+  ): Promise<SpotifySearchResult | null> {
     const query = MusicMatchingService.generateSpotifyQuery(youtubeTitle, channelTitle);
 
     const response = await fetch(
@@ -261,22 +443,31 @@ export class SpotifyMusicClient implements ISpotifyMusicClient {
     return null;
   }
 
-  async createPlaylist(name: string, accessToken: string, _spotifyId: string, description?: string): Promise<string> {
-    const response = await fetch(
-      `https://api.spotify.com/v1/me/playlists`,
-      {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          name,
-          description: description || `Synced from YouTube by Harmonia.io`,
-          public: false,
-        }),
-      }
-    );
+  async createPlaylist(
+    paramsOrName: CreatePlaylistParams | string,
+    accessToken: string,
+    spotifyId?: string,
+    description?: string
+  ): Promise<string> {
+    const name = typeof paramsOrName === 'string' ? paramsOrName : paramsOrName.name;
+    const desc =
+      typeof paramsOrName === 'string'
+        ? description || `Synced by Harmonia.io`
+        : paramsOrName.description || `Synced by Harmonia.io`;
+    const isPublic = typeof paramsOrName === 'string' ? false : (paramsOrName.isPublic ?? false);
+
+    const response = await fetch(`https://api.spotify.com/v1/me/playlists`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        name,
+        description: desc,
+        public: isPublic,
+      }),
+    });
 
     if (!response.ok) {
       throw new Error(`Failed to create playlist: ${await response.text()}`);
@@ -286,21 +477,23 @@ export class SpotifyMusicClient implements ISpotifyMusicClient {
     return data.id;
   }
 
-  async addTracksToPlaylist(playlistId: string, trackUris: string[], accessToken: string, _spotifyId: string): Promise<void> {
+  async addTracksToPlaylist(
+    playlistId: string,
+    trackUris: string[],
+    accessToken: string,
+    _spotifyId?: string
+  ): Promise<void> {
     const chunks = this.chunkArray(trackUris, 100);
 
     for (const chunk of chunks) {
-      const response = await fetch(
-        `https://api.spotify.com/v1/playlists/${playlistId}/items`,
-        {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${accessToken}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({ uris: chunk }),
-        }
-      );
+      const response = await fetch(`https://api.spotify.com/v1/playlists/${playlistId}/items`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ uris: chunk }),
+      });
 
       if (!response.ok) {
         throw new Error(`Failed to add tracks: ${await response.text()}`);
