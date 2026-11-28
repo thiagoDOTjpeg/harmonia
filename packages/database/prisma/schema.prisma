@@ -23,49 +23,98 @@ model User {
 }
 
 model SyncedPlaylist {
-  id                String          @id @default(uuid())
-  youtubePlaylistId String          @map("youtube_playlist_id")
-  youtubeUrl        String          @map("youtube_url")
-  youtubeTitle      String?         @map("youtube_title")
-  spotifyPlaylistId String          @map("spotify_playlist_id")
-  spotifyUrl        String          @map("spotify_url")
-  spotifyTitle      String?         @map("spotify_title")
-  lastSyncedAt      DateTime?       @map("last_synced_at")
-  syncStatus        String          @default("pending") @map("sync_status")
-  userId            String          @map("user_id")
-  createdAt         DateTime        @default(now()) @map("created_at")
-  updatedAt         DateTime        @updatedAt @map("updated_at")
+  id                String                    @id @default(uuid())
+  name              String?
+  description       String?
+  sourceProvider    ServiceProvider?          @default(google) @map("source_provider")
+  targetProvider    ServiceProvider?          @default(spotify) @map("target_provider")
+  syncDirection     String                    @default("one_way") @map("sync_direction")
+  youtubePlaylistId String                    @map("youtube_playlist_id")
+  youtubeUrl        String                    @map("youtube_url")
+  youtubeTitle      String?                   @map("youtube_title")
+  spotifyPlaylistId String                    @map("spotify_playlist_id")
+  spotifyUrl        String                    @map("spotify_url")
+  spotifyTitle      String?                   @map("spotify_title")
+  lastSyncedAt      DateTime?                 @map("last_synced_at")
+  syncStatus        String                    @default("pending") @map("sync_status")
+  userId            String                    @map("user_id")
+  createdAt         DateTime                  @default(now()) @map("created_at")
+  updatedAt         DateTime                  @updatedAt @map("updated_at")
   playlistTracks    PlaylistTrack[]
-  user              User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  mappings          PlaylistPlatformMapping[]
+  user              User                      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([userId, youtubePlaylistId])
   @@index([userId])
   @@map("synced_playlists")
 }
 
+model PlaylistPlatformMapping {
+  id         String          @id @default(uuid())
+  playlistId String          @map("playlist_id")
+  provider   ServiceProvider
+  externalId String          @map("external_id")
+  url        String?
+  title      String?
+  createdAt  DateTime        @default(now()) @map("created_at")
+  updatedAt  DateTime        @updatedAt @map("updated_at")
+  playlist   SyncedPlaylist  @relation(fields: [playlistId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, externalId])
+  @@index([playlistId])
+  @@map("playlist_platform_mappings")
+}
+
 model Track {
-  id              String          @id @default(uuid())
-  youtubeVideoId  String          @unique @map("youtube_video_id")
-  youtubeTitle    String          @map("youtube_title")
-  youtubeChannel  String?         @map("youtube_channel")
-  spotifyTrackId  String?         @unique @map("spotify_track_id")
-  spotifyUri      String?         @map("spotify_uri")
-  spotifyArtist   String?         @map("spotify_artist")
-  spotifyAlbum    String?         @map("spotify_album")
-  matchScore      Float           @default(0) @map("match_score")
-  matchedAt       DateTime?       @map("matched_at")
-  matchSource     String?         @map("match_source")
-  isOfficialVideo Boolean         @default(false) @map("is_official_video")
-  isVisualizer    Boolean         @default(false) @map("is_visualizer")
-  isLive          Boolean         @default(false) @map("is_live")
-  aiConfidence    Float?          @map("ai_confidence")
-  createdAt       DateTime        @default(now()) @map("created_at")
-  updatedAt       DateTime        @updatedAt @map("updated_at")
+  id              String                 @id @default(uuid())
+  title           String?
+  artist          String?
+  album           String?
+  durationMs      Int?                   @map("duration_ms")
+  isrc            String?
+  youtubeVideoId  String                 @unique @map("youtube_video_id")
+  youtubeTitle    String                 @map("youtube_title")
+  youtubeChannel  String?                @map("youtube_channel")
+  spotifyTrackId  String?                @unique @map("spotify_track_id")
+  spotifyUri      String?                @map("spotify_uri")
+  spotifyArtist   String?                @map("spotify_artist")
+  spotifyAlbum    String?                @map("spotify_album")
+  matchScore      Float                  @default(0) @map("match_score")
+  matchedAt       DateTime?              @map("matched_at")
+  matchSource     String?                @map("match_source")
+  isOfficialVideo Boolean                @default(false) @map("is_official_video")
+  isVisualizer    Boolean                @default(false) @map("is_visualizer")
+  isLive          Boolean                @default(false) @map("is_live")
+  aiConfidence    Float?                 @map("ai_confidence")
+  createdAt       DateTime               @default(now()) @map("created_at")
+  updatedAt       DateTime               @updatedAt @map("updated_at")
   playlistTracks  PlaylistTrack[]
+  mappings        TrackPlatformMapping[]
 
   @@index([youtubeVideoId])
   @@index([spotifyTrackId])
   @@map("tracks")
+}
+
+model TrackPlatformMapping {
+  id          String          @id @default(uuid())
+  trackId     String          @map("track_id")
+  provider    ServiceProvider
+  externalId  String          @map("external_id")
+  uri         String?
+  title       String?
+  artist      String?
+  album       String?
+  matchScore  Float?          @map("match_score")
+  matchedAt   DateTime?       @map("matched_at")
+  rawMetadata Json?           @map("raw_metadata")
+  createdAt   DateTime        @default(now()) @map("created_at")
+  updatedAt   DateTime        @updatedAt @map("updated_at")
+  track       Track           @relation(fields: [trackId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, externalId])
+  @@index([trackId])
+  @@map("track_platform_mappings")
 }
 
 model PlaylistTrack {
@@ -121,6 +170,9 @@ view UserPlaylists {
 enum ServiceProvider {
   google
   spotify
+  apple_music
+  deezer
+  tidal
 }
 
 model ServiceConnection {
