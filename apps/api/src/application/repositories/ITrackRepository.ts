@@ -1,7 +1,21 @@
+import { ServiceProvider } from '@harmonia/shared';
 import { Track } from '../../domain/entities/Track';
 
 export interface ITrackRepository {
   findById?(id: string): Promise<Track | null>;
+
+  findByPlatformExternalId?(provider: ServiceProvider, externalId: string): Promise<Track | null>;
+
+  addOrUpdatePlatformMapping?(trackId: string, input: {
+    provider: ServiceProvider;
+    externalId: string;
+    uri?: string | null;
+    title?: string | null;
+    artist?: string | null;
+    album?: string | null;
+    matchScore?: number | null;
+    rawMetadata?: any;
+  }): Promise<void>;
 
   findByYoutubeVideoId(youtubeVideoId: string): Promise<Track | null>;
 

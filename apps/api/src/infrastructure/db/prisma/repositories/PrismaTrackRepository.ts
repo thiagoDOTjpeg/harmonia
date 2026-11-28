@@ -1,9 +1,11 @@
 import { PrismaClient } from '@prisma/client';
 import { ITrackRepository } from '../../../../application/repositories/ITrackRepository';
 import { Track } from '../../../../domain/entities/Track';
+import { ServiceProvider } from '@harmonia/shared';
 
 export class PrismaTrackRepository implements ITrackRepository {
   constructor(private readonly prisma: PrismaClient) { }
+
   private toDomain(prismaTrack: any): Track {
     return new Track(
       prismaTrack.id,
@@ -29,10 +31,9 @@ export class PrismaTrackRepository implements ITrackRepository {
   async findManyByYoutubeIds(inputs: string[]): Promise<Track[]> {
     const tracks = await this.prisma.track.findMany({
       where: { youtubeVideoId: { in: inputs } }
-    })
+    });
     return tracks.map((track) => this.toDomain(track));
   }
-
 
   async findById(id: string): Promise<Track | null> {
     const track = await this.prisma.track.findUnique({
@@ -46,6 +47,77 @@ export class PrismaTrackRepository implements ITrackRepository {
       where: { youtubeVideoId },
     });
     return track ? this.toDomain(track) : null;
+  }
+
+  async findByPlatformExternalId(provider: ServiceProvider, externalId: string): Promise<Track | null> {
+    const mapping = await this.prisma.trackPlatformMapping.findUnique({
+      where: {
+        provider_externalId: {
+          provider,
+          externalId,
+        },
+      },
+      include: { track: true },
+    });
+
+    if (mapping?.track) {
+      return this.toDomain(mapping.track);
+    }
+
+    if (provider === ServiceProvider.GOOGLE) {
+      return this.findByYoutubeVideoId(externalId);
+    }
+
+    if (provider === ServiceProvider.SPOTIFY) {
+      const track = await this.prisma.track.findUnique({
+        where: { spotifyTrackId: externalId },
+      });
+      return track ? this.toDomain(track) : null;
+    }
+
+    return null;
+  }
+
+  async addOrUpdatePlatformMapping(trackId: string, input: {
+    provider: ServiceProvider;
+    externalId: string;
+    uri?: string | null;
+    title?: string | null;
+    artist?: string | null;
+    album?: string | null;
+    matchScore?: number | null;
+    rawMetadata?: any;
+  }): Promise<void> {
+    await this.prisma.trackPlatformMapping.upsert({
+      where: {
+        provider_externalId: {
+          provider: input.provider,
+          externalId: input.externalId,
+        },
+      },
+      create: {
+        trackId,
+        provider: input.provider,
+        externalId: input.externalId,
+        uri: input.uri ?? null,
+        title: input.title ?? null,
+        artist: input.artist ?? null,
+        album: input.album ?? null,
+        matchScore: input.matchScore ?? null,
+        matchedAt: new Date(),
+        rawMetadata: input.rawMetadata ?? null,
+      },
+      update: {
+        trackId,
+        uri: input.uri ?? null,
+        title: input.title ?? null,
+        artist: input.artist ?? null,
+        album: input.album ?? null,
+        matchScore: input.matchScore ?? null,
+        matchedAt: new Date(),
+        rawMetadata: input.rawMetadata ?? null,
+      },
+    });
   }
 
   async create(input: {
@@ -73,6 +145,29 @@ export class PrismaTrackRepository implements ITrackRepository {
         matchSource: input.matchSource ?? null,
       },
     });
+
+    try {
+      await this.addOrUpdatePlatformMapping(track.id, {
+        provider: ServiceProvider.GOOGLE,
+        externalId: input.youtubeVideoId,
+        title: input.youtubeTitle,
+        artist: input.youtubeChannel,
+      });
+
+      if (input.spotifyTrackId) {
+        await this.addOrUpdatePlatformMapping(track.id, {
+          provider: ServiceProvider.SPOTIFY,
+          externalId: input.spotifyTrackId,
+          uri: input.spotifyUri,
+          artist: input.spotifyArtist,
+          album: input.spotifyAlbum,
+          matchScore: input.matchScore,
+        });
+      }
+    } catch (e) {
+      // Ignored if mappings table isn't migrated yet or non-fatal
+    }
+
     return this.toDomain(track);
   }
 
@@ -115,6 +210,20 @@ export class PrismaTrackRepository implements ITrackRepository {
         matchedAt: new Date(),
       },
     });
+
+    try {
+      await this.addOrUpdatePlatformMapping(trackId, {
+        provider: ServiceProvider.SPOTIFY,
+        externalId: input.spotifyTrackId,
+        uri: input.spotifyUri,
+        artist: input.spotifyArtist,
+        album: input.spotifyAlbum,
+        matchScore: input.matchScore,
+      });
+    } catch (e) {
+      // Non-fatal
+    }
+
     return this.toDomain(track);
   }
 }

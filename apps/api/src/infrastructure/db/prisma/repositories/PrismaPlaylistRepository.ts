@@ -3,6 +3,7 @@ import { PrismaClient } from '@prisma/client';
 import { IPlaylistRepository } from '../../../../application/repositories/IPlaylistRepository';
 import { SyncedPlaylist } from '../../../../domain/entities/SyncedPlaylist';
 import { UserPlaylistsMapper } from '../mapper/UserPlaylistsMapper';
+import { ServiceProvider } from '@harmonia/shared';
 
 export class PrismaPlaylistRepository implements IPlaylistRepository {
   constructor(private readonly prisma: PrismaClient) { }
@@ -41,6 +42,63 @@ export class PrismaPlaylistRepository implements IPlaylistRepository {
     return playlist ? this.toDomain(playlist) : null;
   }
 
+  async findByPlatformExternalId(
+    userId: string,
+    provider: ServiceProvider,
+    externalId: string
+  ): Promise<SyncedPlaylist | null> {
+    const mapping = await this.prisma.playlistPlatformMapping.findUnique({
+      where: {
+        provider_externalId: {
+          provider,
+          externalId,
+        },
+      },
+      include: { playlist: true },
+    });
+
+    if (mapping?.playlist && mapping.playlist.userId === userId) {
+      return this.toDomain(mapping.playlist);
+    }
+
+    if (provider === ServiceProvider.GOOGLE) {
+      return this.findByYoutubePlaylistId(userId, externalId);
+    }
+
+    return null;
+  }
+
+  async addOrUpdatePlatformMapping(
+    playlistId: string,
+    input: {
+      provider: ServiceProvider;
+      externalId: string;
+      url?: string | null;
+      title?: string | null;
+    }
+  ): Promise<void> {
+    await this.prisma.playlistPlatformMapping.upsert({
+      where: {
+        provider_externalId: {
+          provider: input.provider,
+          externalId: input.externalId,
+        },
+      },
+      create: {
+        playlistId,
+        provider: input.provider,
+        externalId: input.externalId,
+        url: input.url ?? null,
+        title: input.title ?? null,
+      },
+      update: {
+        playlistId,
+        url: input.url ?? null,
+        title: input.title ?? null,
+      },
+    });
+  }
+
   async findByUserId(userId: string): Promise<SyncedPlaylist[]> {
     const playlists = await this.prisma.syncedPlaylist.findMany({
       where: { userId },
@@ -77,6 +135,25 @@ export class PrismaPlaylistRepository implements IPlaylistRepository {
         syncStatus: 'pending',
       },
     });
+
+    try {
+      await this.addOrUpdatePlatformMapping(playlist.id, {
+        provider: ServiceProvider.GOOGLE,
+        externalId: input.youtubePlaylistId,
+        url: input.youtubeUrl,
+        title: input.youtubeTitle,
+      });
+
+      await this.addOrUpdatePlatformMapping(playlist.id, {
+        provider: ServiceProvider.SPOTIFY,
+        externalId: input.spotifyPlaylistId,
+        url: input.spotifyUrl,
+        title: input.spotifyTitle,
+      });
+    } catch (e) {
+      // Ignored if table not migrated or non-fatal
+    }
+
     return this.toDomain(playlist);
   }
 

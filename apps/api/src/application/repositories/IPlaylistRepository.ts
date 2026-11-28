@@ -1,9 +1,19 @@
+import { ServiceProvider } from "@harmonia/shared";
 import { SyncedPlaylist } from "../../domain/entities/SyncedPlaylist";
 
 export interface IPlaylistRepository {
   findById?(id: string): Promise<SyncedPlaylist | null>;
 
   findByIdWithTracks?(playlistId: string): Promise<any | null>;
+
+  findByPlatformExternalId?(userId: string, provider: ServiceProvider, externalId: string): Promise<SyncedPlaylist | null>;
+
+  addOrUpdatePlatformMapping?(playlistId: string, input: {
+    provider: ServiceProvider;
+    externalId: string;
+    url?: string | null;
+    title?: string | null;
+  }): Promise<void>;
 
   findByYoutubePlaylistId(userId: string, youtubePlaylistId: string): Promise<SyncedPlaylist | null>;
 
