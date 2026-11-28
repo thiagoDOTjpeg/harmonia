@@ -30,6 +30,8 @@ import { SetPasswordUseCase } from '@/application/use_cases/auth/SetPasswordUseC
 import { StartOAuthUseCase } from '@/application/use_cases/auth/StartOAuthUseCase';
 import { EnsureValidConnectionsUseCase } from '@/application/use_cases/service-connection/EnsureValidConnectionsUseCase';
 import { RevokeServiceConnectionUseCase } from '@/application/use_cases/service-connection/RevokeServiceConnectionUseCase';
+import { GenericSyncPlaylistUseCase } from '@/application/use_cases/sync/GenericSyncPlaylistUseCase';
+import { StartSyncPlaylistUseCase } from '@/application/use_cases/sync/StartSyncPlaylistUseCase';
 import { SyncYouTubePlaylistToSpotifyUseCase } from '@/application/use_cases/sync/SyncYouTubePlaylistToSpotifyUseCase';
 import { OAuthCallbackStrategyFactory } from '@/infrastructure/adapter/oauth/factory/OAuthCallbackStrategyFactory';
 import { OAuthUrlFactory } from '@/infrastructure/adapter/oauth/factory/OAuthUrlFactory';
@@ -37,6 +39,7 @@ import { GoogleOAuthCallbackStrategy } from '@/infrastructure/adapter/oauth/stra
 import { SpotifyOAuthCallbackStrategy } from '@/infrastructure/adapter/oauth/strategy/SpotifyOAuthCallbackStrategy';
 import { AESSerializer } from '@/infrastructure/adapter/serializer/AESSerializer';
 import { GoogleMusicClient } from '@/infrastructure/client/GoogleMusicClient';
+import { MusicPlatformClientRegistry } from '@/infrastructure/client/MusicPlatformClientRegistry';
 import { SpotifyMusicClient } from '@/infrastructure/client/SpotifyMusicClient';
 import { AESTokenEncrypter } from '@/infrastructure/crypto/AESTokenEncrypter';
 import { CryptoCodeGenerator } from '@/infrastructure/crypto/CryptoCodeGenerator';
@@ -66,6 +69,10 @@ export class Container {
   private static spotifyClient = new SpotifyOAuthClient();
   private static googleMusicClient = new GoogleMusicClient();
   private static spotifyMusicClient = new SpotifyMusicClient();
+  private static musicClientRegistry = new MusicPlatformClientRegistry({
+    [ServiceProvider.GOOGLE]: Container.googleMusicClient,
+    [ServiceProvider.SPOTIFY]: Container.spotifyMusicClient,
+  });
   private static syncQueue: PlaylistSyncQueue;
 
   // Repositories
@@ -114,6 +121,10 @@ export class Container {
 
   static getGoogleMusicClient() {
     return this.googleMusicClient;
+  }
+
+  static getMusicPlatformClientRegistry() {
+    return this.musicClientRegistry;
   }
 
   // ===== GETTERS - FACTORIES =====
@@ -238,6 +249,25 @@ export class Container {
       this.playlistTrackRepository,
       this.googleMusicClient,
       this.spotifyMusicClient,
+      this.loggerInstance
+    );
+  }
+
+  static getGenericSyncPlaylistUseCase() {
+    return new GenericSyncPlaylistUseCase(
+      this.musicClientRegistry,
+      this.playlistRepository,
+      this.trackRepository,
+      this.playlistTrackRepository,
+      this.loggerInstance
+    );
+  }
+
+  static getStartSyncPlaylistUseCase() {
+    return new StartSyncPlaylistUseCase(
+      this.getSyncQueue(),
+      this.playlistRepository,
+      this.musicClientRegistry,
       this.loggerInstance
     );
   }

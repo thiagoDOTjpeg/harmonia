@@ -15,20 +15,31 @@ import {
 } from '@harmonia/shared';
 import { NextFunction, Request, Response } from 'express';
 import jwt from 'jsonwebtoken';
-import { Container } from '../../../../main/container';
-import { getOAuthCallbackHTML } from '../../../../presentation/views/oauth-callback';
-import { AuthMiddleware } from '../middlewares/AuthMiddleware';
+import {
+  makeEmailProvider,
+  makeHandleOAuthCallbackUseCase,
+  makeRequestPasswordResetUseCase,
+  makeResetPasswordUseCase,
+  makeSetPasswordUseCase,
+  makeStartLocalLoginUseCase,
+  makeStartLocalRegisterUseCase,
+  makeStartOAuthUseCase,
+  makeTokenManager,
+  makeUserRepository,
+} from '@/main/factories/auth.factory';
+import { getOAuthCallbackHTML } from '../views/oauth-callback';
+import { AuthMiddleware } from '@/infrastructure/http/express/middlewares/AuthMiddleware';
 import {
   ACCESS_TOKEN_COOKIE,
   clearAuthCookies,
   parseCookies,
   REFRESH_TOKEN_COOKIE,
   setAuthCookies,
-} from '../utils/cookies';
+} from '@/infrastructure/http/express/utils/cookies';
 
 export class AuthController {
   private static issueAndSetCookies(res: Response, userId: string, existingAccessToken?: string) {
-    const tokenManager = Container.getTokenManager();
+    const tokenManager = makeTokenManager();
     const accessToken = existingAccessToken || tokenManager.sign({ sub: userId }, '15m');
     const refreshToken = tokenManager.sign({ sub: userId, type: 'refresh' }, '7d');
     setAuthCookies(res, accessToken, refreshToken);
@@ -38,7 +49,7 @@ export class AuthController {
   static async requestAccess(req: Request, res: Response, next: NextFunction) {
     try {
       const data = RequestAccessSchema.parse(req.body);
-      const provider = Container.getEmailProvider();
+      const provider = makeEmailProvider();
       await provider.sendRequestAccessEmail(data);
       res.status(200).send();
     } catch (error) {
@@ -82,7 +93,7 @@ export class AuthController {
         }
       }
 
-      const useCase = Container.getStartOAuthUseCase();
+      const useCase = makeStartOAuthUseCase();
       const { redirectTo } = await useCase.execute(intent, provider, returnTo, userId);
       res.redirect(redirectTo);
     } catch (error) {
@@ -96,7 +107,7 @@ export class AuthController {
       const { code, state } = OAuthParamCallbackSchema.parse(req.query);
       const { provider } = OAuthParamSchema.parse(req.params);
 
-      const useCase = Container.getHandleOAuthCallback();
+      const useCase = makeHandleOAuthCallbackUseCase();
       const result = await useCase.execute(provider, { code, state });
 
       AuthController.issueAndSetCookies(res, result.user.id, result.token);
@@ -152,7 +163,7 @@ export class AuthController {
         throw new BadRequestError('Todos os campos devem estar preenchidos');
       }
 
-      const useCase = Container.getStartLocalRegister();
+      const useCase = makeStartLocalRegisterUseCase();
       const result = await useCase.execute(bodyParsed);
 
       if ('error' in result) {
@@ -180,7 +191,7 @@ export class AuthController {
         throw new BadRequestError('Todos os campos devem estar preenchidos');
       }
 
-      const useCase = Container.getStartLocalLogin();
+      const useCase = makeStartLocalLoginUseCase();
       const result = await useCase.execute(bodyParsed);
 
       if ('error' in result) {
@@ -210,7 +221,7 @@ export class AuthController {
         throw new UnathorizedError('Refresh token não fornecido');
       }
 
-      const tokenManager = Container.getTokenManager();
+      const tokenManager = makeTokenManager();
       let userId: string;
 
       try {
@@ -221,7 +232,7 @@ export class AuthController {
         throw new UnathorizedError('Refresh token inválido ou expirado');
       }
 
-      const userRepository = Container.getUserRepository();
+      const userRepository = makeUserRepository();
       const user = await userRepository.findByUserId(userId);
 
       if (!user) {
@@ -275,7 +286,7 @@ export class AuthController {
       const body = req.body as RequestResetPasswordDTO;
       if (!body) throw new BadRequestError('Todos os campos devem estar preenchidos');
 
-      const useCase = Container.getRequestPasswordResetUseCase();
+      const useCase = makeRequestPasswordResetUseCase();
       await useCase.execute({ email: body.email });
       return res.status(204).send();
     } catch (error) {
@@ -289,7 +300,7 @@ export class AuthController {
       const body = req.body as ResetPasswordDTO;
       if (!body) throw new BadRequestError('Todos os campos devem estar preenchidos');
 
-      const useCase = Container.getResetPasswordUseCase();
+      const useCase = makeResetPasswordUseCase();
       await useCase.execute({
         code: body.code,
         email: body.email,
@@ -309,7 +320,7 @@ export class AuthController {
       const body = req.body as SetPasswordDTO;
       if (!body) throw new BadRequestError('Todos os campos devem estar preenchidos');
 
-      const useCase = Container.getSetPasswordUseCase();
+      const useCase = makeSetPasswordUseCase();
       await useCase.execute(user, body);
       res.status(204).send();
     } catch (error) {
