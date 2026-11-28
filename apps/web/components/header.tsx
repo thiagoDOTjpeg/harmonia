@@ -29,7 +29,7 @@ export function Header() {
           </span>
         </div>
 
-        {/* Right side: Telemetry status + Docs + Auth switch */}
+        {/* Right side: Telemetry status + Auth switch */}
         <div className="flex items-center gap-3 sm:gap-4">
 
           <Link

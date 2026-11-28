@@ -1,8 +1,7 @@
 /**
  * Constantes centralizadas de rotas da API
  * 
- * Fonte única da verdade para paths de rotas.
- * Usado tanto pelo Express (routes) quanto pelo OpenAPI (docs).
+ * Fonte única da verdade para paths de rotas do Express.
  */
 
 // ==================== AUTH ROUTES ====================
@@ -45,24 +44,3 @@ export const SYNC_ROUTES = {
   SYNC_PLAYLIST: '/sync/playlist',
   RETRY: '/sync/:jobId/retry',
 } as const;
-
-// ==================== HELPERS ====================
-
-
-export function toOpenApiPath(expressPath: string): string {
-  return expressPath.replace(/:([a-zA-Z_][a-zA-Z0-9_]*)/g, '{$1}');
-}
-
-export function createOpenApiPaths<T extends Record<string, string>>(routes: T): T {
-  const result = {} as Record<string, string>;
-  for (const [key, value] of Object.entries(routes)) {
-    result[key] = toOpenApiPath(value);
-  }
-  return result as T;
-}
-
-// Paths pré-convertidos para uso no OpenAPI
-export const AUTH_ROUTES_OPENAPI = createOpenApiPaths(AUTH_ROUTES);
-export const USER_ROUTES_OPENAPI = createOpenApiPaths(USER_ROUTES);
-export const PLAYLIST_ROUTES_OPENAPI = createOpenApiPaths(PLAYLIST_ROUTES);
-export const SYNC_ROUTES_OPENAPI = createOpenApiPaths(SYNC_ROUTES);
