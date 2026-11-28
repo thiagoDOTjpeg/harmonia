@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <strong>Sincronização inteligente de playlists do YouTube para o Spotify, com score de confiança e processamento em background.</strong>
+  <strong>Sincronização inteligente e bidirecional de playlists entre serviços de streaming, com matching multi-fator e processamento em background.</strong>
 </p>
 
 <p align="center">
@@ -11,6 +11,7 @@
   <a href="https://www.typescriptlang.org/"><img src="https://img.shields.io/badge/TypeScript-5.0-blue.svg" alt="TypeScript" /></a>
   <a href="https://nextjs.org/"><img src="https://img.shields.io/badge/Next.js-16-black.svg" alt="Next.js" /></a>
   <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/Node.js-22+-green.svg" alt="Node.js" /></a>
+  <a href="#"><img src="https://img.shields.io/badge/Tests-212%20passed-brightgreen.svg" alt="Tests" /></a>
 </p>
 
 ---
@@ -30,17 +31,18 @@ Todos os vetores (SVG), versões raster (PNG), ícones PWA e favicons estão dis
 
 ## Visão Geral
 
-**Harmonia.io** é uma plataforma open-source para sincronização de playlists entre YouTube e Spotify. O projeto é auto-hospedável, prioriza privacidade, possui arquitetura limpa e escalável, processamento assíncrono via filas, autenticação OAuth segura e uma interface web moderna.
+**Harmonia.io** é uma plataforma open-source e auto-hospedável de sincronização agnóstica de playlists musicais. O projeto prioriza privacidade, arquitetura extensível orientada a contratos, processamento assíncrono distribuído via filas, autenticação OAuth 2.0 segura e interface web moderna.
 
 ### Principais Funcionalidades
 
-- Sincronização unidirecional (YouTube -> Spotify)
-- Login seguro via OAuth 2.0 (Google/Spotify)
-- Processamento assíncrono com BullMQ + Redis
-- Interface web Next.js 15 + shadcn/ui
-- Arquitetura Clean Architecture + DDD
-- Deploy rápido via Docker
-- Monitoramento de jobs (Bull Board)
+- **Sincronização Unidirecional e Bidirecional**: Sincronize de YouTube para Spotify ou bidirecionalmente mantendo os dois catálogos em harmonia.
+- **Engine de Streaming Extensível**: Arquitetura orientada a portas (`IMusicPlatformClient`) e registry dinâmico preparado para YouTube Music, Spotify, Apple Music, Deezer e Tidal.
+- **Matching Inteligente Multi-fator**: Algoritmo agnóstico com pontuação ponderada por similaridade de títulos, nomes de artistas e tolerância de duração (delta duration match).
+- **Modelagem de Dados Desacoplada**: Mapeamento relacional de plataformas (`TrackPlatformMapping`, `PlaylistPlatformMapping`) no Prisma, garantindo expansão sem migrations estruturais destrutivas.
+- **Processamento Assíncrono com BullMQ + Redis**: Filas distribuídas resilientes com suporte a retry inteligente e monitoramento em tempo real.
+- **Arquitetura Limpa (Clean Architecture + DDD)**: Controllers desacoplados na camada de Presentation, injeção de dependências padronizada com factories e container central.
+- **Suite Completa de Testes**: Cobertura ponta a ponta com mais de 210 testes unitários e de integração utilizando Fluent Data Builders.
+- **Interface Web Moderna**: Next.js 16 (App Router) + Tailwind CSS v4 + shadcn/ui + Framer Motion.
 
 ---
 
@@ -195,33 +197,36 @@ harmonia.io/
 ├── apps/
 │   ├── api/                      # Backend (Express + TypeScript)
 │   │   ├── src/
-│   │   │   ├── application/      # Use Cases (regras de negócio)
-│   │   │   ├── domain/           # Entidades + Value Objects
-│   │   │   ├── infrastructure/   # Adaptadores (DB, OAuth, Queue)
-│   │   │   └── main/             # Entry Points (server + worker)
+│   │   │   ├── application/      # Use Cases e Ports (ports/music/IMusicPlatformClient.ts)
+│   │   │   ├── domain/           # Entidades, Value Objects e Services (MusicMatchingService)
+│   │   │   ├── infrastructure/   # Adaptadores (DB Prisma, Clients, Queue BullMQ)
+│   │   │   ├── presentation/     # Controllers e Views HTTP
+│   │   │   └── main/             # Factories (DI), Container e Entry Points (server + worker)
 │   │   └── docker-compose.yml    # PostgreSQL + Redis
 │   │
-│   └── web/                      # Frontend (Next.js 15)
-│       ├── app/                  # Pages (App Router)
-│       ├── components/           # UI Components
-│       └── hooks/                # Custom Hooks
+│   └── web/                      # Frontend (Next.js 16)
+│       ├── app/                  # Pages & Layouts (App Router)
+│       ├── components/           # UI Components (shadcn/ui + Tailwind v4)
+│       └── hooks/                # Custom React Hooks
 │
 ├── packages/
-│   ├── shared/                   # Tipos + Schemas Compartilhados
-│   ├── database/                 # Prisma Schema
-│   └── config-typescript/        # Configurações TS
+│   ├── shared/                   # Tipos, Schemas Zod e Enums Compartilhados
+│   ├── database/                 # Prisma Schema e Migrations
+│   ├── ui/                       # Componentes de marca e tokens
+│   └── config-*                  # Configurações TypeScript/Tailwind
 │
 └── turbo.json                    # Pipeline de Tasks
 ```
 
-### Clean Architecture
+### Clean Architecture & Injeção de Dependências
 
-O projeto segue os princípios de **Clean Architecture** e **Domain-Driven Design**:
+O backend é fundamentado nos princípios de **Clean Architecture** e **Domain-Driven Design**:
 
-- **Domain Layer**: Entidades puras sem dependências externas
-- **Application Layer**: Use Cases e interfaces (ports)
-- **Infrastructure Layer**: Implementações concretas (adapters)
-- **Dependency Injection**: Container no `main/container.ts`
+- **Domain Layer**: Entidades puras, regras de negócio e services de domínio agnósticos (`MusicMatchingService`).
+- **Application Layer**: Casos de uso desacoplados (`GenericSyncPlaylistUseCase`, `StartSyncPlaylistUseCase`) e interfaces/ports (`IMusicPlatformClient`, repositórios).
+- **Infrastructure Layer**: Implementações concretas de streaming (`SpotifyMusicClient`, `GoogleMusicClient`), repositórios Prisma e filas BullMQ.
+- **Presentation Layer**: Controllers focados em protocolo HTTP, validação de payload via Zod e status codes, desacoplados do framework de rotas.
+- **Composition Root & Factories**: Padrão de injeção em que os controllers consomem funções de fábrica (`makeXUseCase()`) e as factories utilizam instâncias singleton providas pelo `Container`.
 
 ---
 
@@ -304,19 +309,25 @@ Authorization: Bearer {token}
 
 #### Sincronização
 
-**POST** `/sync/playlist` - Sincronizar playlist
+**POST** `/sync/playlist` - Iniciar sincronização de playlist (Unidirecional ou Bidirecional)
 
 ```json
 {
-  "youtubePlaylistId": "PLxxxxxxxxxxxxx"
+  "sourcePlaylistId": "PLxxxxxxxxxxxxx",
+  "sourceProvider": "google",
+  "targetProvider": "spotify",
+  "direction": "one_way"
 }
 ```
+*Suporta também `"direction": "two_way"` e mantém total retrocompatibilidade com o payload legado `{"youtubePlaylistId": "PL..."}`.*
 
 **GET** `/sync/playlists` - Listar playlists sincronizadas
 
-**GET** `/sync/:jobId` - Status de sincronização
+**GET** `/sync/:jobId` - Consultar status de processamento do job
 
-**POST** `/sync/:playlistId/resync` - Re-sincronizar
+**POST** `/sync/:jobId/retry` - Reprocessar job com erro
+
+**POST** `/sync/:playlistId/resync` - Forçar sincronização imediata
 
 📚 [Documentação Completa da API](#-api-endpoints)
 
@@ -331,6 +342,13 @@ npm run dev              # Inicia API + Web em paralelo
 npm run dev:api          # Apenas a API (porta 3000)
 npm run dev:web          # Apenas o Web App (porta 3001)
 npm run worker           # Worker de filas (necessário para sincronizar)
+```
+
+### Testes
+
+```bash
+npm test                 # Executa testes em todo o monorepo
+npm --prefix apps/api test  # Suite completa de testes da API (36 suites / 212 testes)
 ```
 
 ### Build
@@ -376,20 +394,20 @@ Contribuições são **muito bem-vindas**! Siga os passos:
 
 1. Fork o projeto
 2. Crie uma branch para sua feature (`git checkout -b feature/MinhaFeature`)
-3. Commit suas mudanças (`git commit -m 'feat: adiciona nova feature'`)
+3. Commit suas mudanças (`git commit -m 'feat(api): adiciona nova funcionalidade'`)
 4. Push para a branch (`git push origin feature/MinhaFeature`)
 5. Abra um Pull Request
 
 ### Padrões de Commit
 
-Utilizamos [Conventional Commits](https://www.conventionalcommits.org/):
+Utilizamos [Conventional Commits](https://www.conventionalcommits.org/) com escopo e mensagens em minúsculo:
 
-```
-feat: adiciona nova funcionalidade
-fix: corrige bug
-docs: atualiza documentação
-refactor: refatora código
-test: adiciona testes
+```text
+feat(api): implementa clients genericos e sincronizacao bidirecional
+feat(database): cria tabelas de mapeamento generico de plataformas
+refactor(api): unifica controllers em presentation e padroniza criacao via factories
+test(api): adiciona suites de testes unitarios e integracao
+fix(web): corrige renderizacao de transicao no split de autenticacao
 ```
 
 ---
