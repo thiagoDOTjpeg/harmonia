@@ -1,5 +1,6 @@
 import { Container } from "@/main/container";
 import { SyncPlaylistJobData } from "@/types/sync-job";
+import { ServiceProvider } from "@harmonia/shared";
 import { Worker } from "bullmq";
 import { RequestContext } from "../context";
 import { RedisInstance } from "../db/redis/client";
@@ -10,7 +11,15 @@ export function startWorker() {
     return await RequestContext.run(
       { requestId: job.id?.toString() || "unknown", correlationId: job.id?.toString(), userId: job.data.userId },
       async () => {
-        return Container.getSyncYoutubePlaylistToSpotifyUseCase().execute(job.data);
+        if (
+          !job.data.sourceProvider ||
+          (job.data.sourceProvider === ServiceProvider.GOOGLE &&
+            job.data.targetProvider === ServiceProvider.SPOTIFY &&
+            job.data.direction !== "two_way")
+        ) {
+          return Container.getSyncYoutubePlaylistToSpotifyUseCase().execute(job.data);
+        }
+        return Container.getGenericSyncPlaylistUseCase().execute(job.data);
       }
     )
   }, { connection: RedisInstance.getInstance().getRedis() })

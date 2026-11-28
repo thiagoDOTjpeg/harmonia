@@ -1,11 +1,23 @@
+import { ServiceProvider } from "@harmonia/shared";
+
 export interface SyncPlaylistJobData {
   playlistId: string;
   userId: string;
-  youtubePlaylistId: string;
-  googleAccessToken: string;
-  spotifyAccessToken: string;
-  spotifyUserId: string;
+  youtubePlaylistId?: string;
+  googleAccessToken?: string;
+  spotifyAccessToken?: string;
+  spotifyUserId?: string;
   priority?: number;
+
+  // Generic / Bidirectional fields
+  sourceProvider?: ServiceProvider;
+  targetProvider?: ServiceProvider;
+  sourcePlaylistId?: string;
+  targetPlaylistId?: string;
+  sourceAccessToken?: string;
+  targetAccessToken?: string;
+  targetAccountId?: string;
+  direction?: 'one_way' | 'two_way';
 }
 
 export interface SyncProgress {
