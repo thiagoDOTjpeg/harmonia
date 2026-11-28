@@ -1,31 +1,36 @@
 import { logger } from '@/infrastructure/logger';
+import { ServiceProvider, TrackSearchQuery, UnifiedTrack } from '@harmonia/shared';
+
+export interface GeneratedQuery {
+  query: string;
+  expectedTitle: string;
+  expectedArtist: string | null;
+}
 
 export class MusicMatchingService {
   static cleanYouTubeTitle(title: string): { title: string; artist?: string } {
     let cleaned = title
       .replace(/\|\s*From The Block Performance.*$/i, '')
       .replace(/-\s*From The Block Performance.*$/i, '')
-
       .replace(/\|\s*Colors.*$/i, '')
       .replace(/-\s*Colors.*$/i, '')
       .replace(/\|\s*KEXP.*$/i, '')
       .replace(/-\s*KEXP.*$/i, '')
       .replace(/\|\s*Tiny Desk.*$/i, '')
       .replace(/-\s*Tiny Desk.*$/i, '')
-
       .replace(/\(?(?:ft\.|feat\.|featuring)\s+[^)]+\)?/gi, '')
-
       .replace(/\([^)]*\)/g, '')
       .replace(/\[[^\]]*\]/g, '')
-      .replace(/official\s*(video|audio|music\s*video)/gi, '')
+      .replace(/official\s*(video|audio|music\s*video|lyric\s*video)/gi, '')
       .replace(/\bhd\b/gi, '')
+      .replace(/\b4k\b/gi, '')
       .replace(/\s+/g, ' ')
       .trim();
 
     const patterns = [
-      /^(.+?)\s*-\s*(.+)$/,  // "Artist - Title"
-      /^(.+?)\s*–\s*(.+)$/,  // "Artist – Title" (em dash)
-      /^(.+?):\s*(.+)$/,     // "Artist: Title"
+      /^(.+?)\s*-\s*(.+)$/, // "Artist - Title"
+      /^(.+?)\s*–\s*(.+)$/, // "Artist – Title" (em dash)
+      /^(.+?):\s*(.+)$/, // "Artist: Title"
     ];
 
     for (const pattern of patterns) {
@@ -47,7 +52,6 @@ export class MusicMatchingService {
       .replace(/\([^)]*\)/g, '')
       .trim();
   }
-
 
   static normalize(str: string): string {
     return str
@@ -74,7 +78,6 @@ export class MusicMatchingService {
       }
       return shorter / longer;
     }
-
 
     const matrix: number[][] = [];
 
@@ -105,7 +108,7 @@ export class MusicMatchingService {
     return 1 - distance / maxLength;
   }
 
-  static generateSpotifyQuery(youtubeTitle: string, channelTitle: string) {
+  static generateSpotifyQuery(youtubeTitle: string, channelTitle: string): GeneratedQuery {
     const { title, artist: artistFromTitle } = this.cleanYouTubeTitle(youtubeTitle);
 
     const topicMatch = channelTitle.match(/^(.+?)\s*-\s*Topic$/i);
@@ -185,6 +188,56 @@ export class MusicMatchingService {
       expectedArtist: null,
     };
   }
+
+  static generateYouTubeQuery(track: { title: string; artist?: string }): GeneratedQuery {
+    const cleanTitle = this.cleanString(track.title);
+    const cleanArtist = track.artist ? this.cleanString(track.artist) : null;
+
+    if (cleanArtist) {
+      return {
+        query: `"${cleanArtist}" "${cleanTitle}"`,
+        expectedTitle: cleanTitle,
+        expectedArtist: cleanArtist,
+      };
+    }
+
+    return {
+      query: `"${cleanTitle}"`,
+      expectedTitle: cleanTitle,
+      expectedArtist: null,
+    };
+  }
+
+  static buildSearchQuery(
+    sourceTrack: UnifiedTrack | { title: string; artist?: string; channelOrOwner?: string | null },
+    targetProvider: ServiceProvider
+  ): TrackSearchQuery {
+    if (targetProvider === ServiceProvider.SPOTIFY) {
+      const channel = 'channelOrOwner' in sourceTrack ? sourceTrack.channelOrOwner || '' : '';
+      const spotifyQuery = this.generateSpotifyQuery(sourceTrack.title, channel);
+      return {
+        title: spotifyQuery.expectedTitle,
+        artist: spotifyQuery.expectedArtist ?? undefined,
+        rawQuery: spotifyQuery.query,
+      };
+    }
+
+    if (targetProvider === ServiceProvider.GOOGLE) {
+      const ytQuery = this.generateYouTubeQuery(sourceTrack);
+      return {
+        title: ytQuery.expectedTitle,
+        artist: ytQuery.expectedArtist ?? undefined,
+        rawQuery: ytQuery.query,
+      };
+    }
+
+    return {
+      title: sourceTrack.title,
+      artist: sourceTrack.artist,
+      rawQuery: [sourceTrack.artist, sourceTrack.title].filter(Boolean).join(' '),
+    };
+  }
+
   static calculateMatchScore(
     referenceData: { title: string; artist: string | null },
     spotifyTrack: { name: string; artists: Array<{ name: string }> }
@@ -207,26 +260,77 @@ export class MusicMatchingService {
         artistScore = this.similarity(referenceArtist, spotifyArtists);
       }
 
-      logger.debug({
-        titleScore,
-        artistScore,
-        finalScore: titleScore * 0.7 + artistScore * 0.3,
-        reference: { title: referenceTitle, artist: referenceArtist },
-        spotify: { title: spotifyTitle, artists: spotifyArtists }
-      }, 'Match score calculated');
+      logger.debug(
+        {
+          titleScore,
+          artistScore,
+          finalScore: titleScore * 0.7 + artistScore * 0.3,
+          reference: { title: referenceTitle, artist: referenceArtist },
+          spotify: { title: spotifyTitle, artists: spotifyArtists },
+        },
+        'Match score calculated'
+      );
 
       return titleScore * 0.7 + artistScore * 0.3;
     } else {
       artistScore = 0.5;
 
-      logger.debug({
-        titleScore,
-        reference: { title: referenceTitle },
-        spotify: { title: spotifyTitle, artists: spotifyArtists }
-      }, 'Match score calculated (title only)');
+      logger.debug(
+        {
+          titleScore,
+          reference: { title: referenceTitle },
+          spotify: { title: spotifyTitle, artists: spotifyArtists },
+        },
+        'Match score calculated (title only)'
+      );
 
       return titleScore;
     }
+  }
+
+  static calculateTrackMatchScore(
+    source: { title: string; artist?: string | null; durationMs?: number | null },
+    candidate: { title: string; artist?: string | null; durationMs?: number | null }
+  ): number {
+    const cleanSourceTitle = this.cleanString(source.title);
+    const cleanCandidateTitle = this.cleanString(candidate.title);
+
+    const titleScore = this.similarity(cleanSourceTitle, cleanCandidateTitle);
+
+    let artistScore = 0.5;
+    if (source.artist && candidate.artist) {
+      const normSourceArtist = this.normalize(source.artist);
+      const normCandArtist = this.normalize(candidate.artist);
+
+      if (normCandArtist.includes(normSourceArtist) || normSourceArtist.includes(normCandArtist)) {
+        artistScore = 1.0;
+      } else {
+        artistScore = this.similarity(source.artist, candidate.artist);
+      }
+    }
+
+    let durationScore = 1.0;
+    if (source.durationMs && candidate.durationMs) {
+      const diffSec = Math.abs(source.durationMs - candidate.durationMs) / 1000;
+      if (diffSec <= 5) {
+        durationScore = 1.0;
+      } else if (diffSec <= 15) {
+        durationScore = 0.9;
+      } else if (diffSec <= 30) {
+        durationScore = 0.7;
+      } else {
+        durationScore = 0.4;
+      }
+    }
+
+    if (source.artist) {
+      if (source.durationMs && candidate.durationMs) {
+        return titleScore * 0.6 + artistScore * 0.3 + durationScore * 0.1;
+      }
+      return titleScore * 0.7 + artistScore * 0.3;
+    }
+
+    return titleScore;
   }
 
   static isLikelyDistributor(channelTitle: string): boolean {
@@ -238,7 +342,6 @@ export class MusicMatchingService {
       'music',
       'label',
       'entertainment',
-
       'spinnin',
       'monstercat',
       'proximity',
@@ -260,7 +363,6 @@ export class MusicMatchingService {
       'kexp',
       'kondzilla',
       'trap nation',
-
       'official',
       'official music',
       'official audio',
@@ -271,7 +373,7 @@ export class MusicMatchingService {
       return false;
     }
 
-    return distributorTerms.some(term => normalized.includes(term));
+    return distributorTerms.some((term) => normalized.includes(term));
   }
 
   static selectBestVideo(
