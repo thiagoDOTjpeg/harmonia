@@ -4,7 +4,7 @@ import { ILogger } from "@/application/ports/logger/ILogger";
 import { ITokenSerializer } from "@/application/ports/serializer/ITokenSerializer";
 import { IServiceConnectionRepository } from "@/application/repositories/IServiceConnectionRepository";
 import { RevokeServiceConnectionUseCase } from "@/application/use_cases/service-connection/RevokeServiceConnectionUseCase";
-import { ServiceConnection } from "@/domain/entities/ServiceConnection";
+import { ServiceConnectionBuilder } from "@/tests/builders";
 import { ERRORS } from "@/types/constant/errors";
 import { TokenEncrypted } from "@/types/encrypter";
 import {
@@ -20,25 +20,6 @@ describe("RevokeServiceConnectionUseCase", () => {
   let mockSerializer: jest.Mocked<ITokenSerializer<TokenEncrypted>>;
   let mockGoogleProvider: jest.Mocked<IAuthProvider>;
   let mockLogger: jest.Mocked<ILogger>;
-
-  const createConnection = (
-    provider: ServiceProvider,
-    userId = "user-123",
-  ): ServiceConnection =>
-    new ServiceConnection(
-      "conn-123",
-      userId,
-      provider,
-      "provider-acc-123",
-      "user@example.com",
-      "serialized-access",
-      new Date(),
-      "scopes",
-      null,
-      new Date(),
-      new Date(),
-      "serialized-refresh",
-    );
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -104,7 +85,11 @@ describe("RevokeServiceConnectionUseCase", () => {
   });
 
   it("should throw UnathorizedError if service connection belongs to another user", async () => {
-    const connection = createConnection(ServiceProvider.GOOGLE, "other-user");
+    const connection = new ServiceConnectionBuilder()
+      .withId("conn-123")
+      .withUserId("other-user")
+      .asGoogle()
+      .build();
     mockRepository.findById.mockResolvedValue(connection);
 
     await expect(useCase.execute("user-123", "conn-123")).rejects.toThrow(
@@ -115,7 +100,12 @@ describe("RevokeServiceConnectionUseCase", () => {
   });
 
   it("should revoke external token on Google provider and delete connection from repository", async () => {
-    const googleConnection = createConnection(ServiceProvider.GOOGLE, "user-123");
+    const googleConnection = new ServiceConnectionBuilder()
+      .withId("conn-123")
+      .withUserId("user-123")
+      .asGoogle()
+      .withRefreshToken("serialized-refresh")
+      .build();
     mockRepository.findById.mockResolvedValue(googleConnection);
 
     await useCase.execute("user-123", "conn-123");
@@ -135,7 +125,12 @@ describe("RevokeServiceConnectionUseCase", () => {
   });
 
   it("should log a warning and still delete locally if Google external revokeToken fails", async () => {
-    const googleConnection = createConnection(ServiceProvider.GOOGLE, "user-123");
+    const googleConnection = new ServiceConnectionBuilder()
+      .withId("conn-123")
+      .withUserId("user-123")
+      .asGoogle()
+      .withRefreshToken("serialized-refresh")
+      .build();
     mockRepository.findById.mockResolvedValue(googleConnection);
     mockGoogleProvider.revokeToken.mockRejectedValue(
       new Error("Google API error"),
@@ -151,10 +146,11 @@ describe("RevokeServiceConnectionUseCase", () => {
   });
 
   it("should delete Spotify connection directly without calling Google revokeToken", async () => {
-    const spotifyConnection = createConnection(
-      ServiceProvider.SPOTIFY,
-      "user-123",
-    );
+    const spotifyConnection = new ServiceConnectionBuilder()
+      .withId("conn-123")
+      .withUserId("user-123")
+      .asSpotify()
+      .build();
     mockRepository.findById.mockResolvedValue(spotifyConnection);
 
     await useCase.execute("user-123", "conn-123");
@@ -163,4 +159,3 @@ describe("RevokeServiceConnectionUseCase", () => {
     expect(mockRepository.delete).toHaveBeenCalledWith(spotifyConnection);
   });
 });
-

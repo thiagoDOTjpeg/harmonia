@@ -3,7 +3,11 @@ import { ILogger } from "@/application/ports/logger/ILogger";
 import { IPlaylistRepository } from "@/application/repositories/IPlaylistRepository";
 import { StartYoutubePlaylistToSpotifySyncUseCase } from "@/application/use_cases/sync/StartYoutubePlaylistToSpotifySyncUseCase";
 import { ServiceConnection } from "@/domain/entities/ServiceConnection";
-import { SyncedPlaylist } from "@/domain/entities/SyncedPlaylist";
+import {
+  GooglePlaylistInfoBuilder,
+  ServiceConnectionBuilder,
+  SyncedPlaylistBuilder,
+} from "@/tests/builders";
 import { PlaylistSyncQueue } from "@/infrastructure/queue/PlaylistSyncQueue";
 import { ERRORS } from "@/types/constant/errors";
 import { PlaylistLimitExceededError, ServiceProvider } from "@harmonia/shared";
@@ -14,26 +18,6 @@ describe("StartYoutubePlaylistToSpotifySyncUseCase", () => {
   let mockPlaylistRepo: jest.Mocked<IPlaylistRepository>;
   let mockGoogleClient: jest.Mocked<IGoogleMusicClient>;
   let mockLogger: jest.Mocked<ILogger>;
-
-  const createConnection = (
-    provider: ServiceProvider,
-    accessToken: string,
-    providerAccountId = "acc-123",
-  ): ServiceConnection =>
-    new ServiceConnection(
-      `conn-${provider}`,
-      "user-123",
-      provider,
-      providerAccountId,
-      "user@example.com",
-      accessToken,
-      new Date(),
-      "scopes",
-      null,
-      new Date(),
-      new Date(),
-      "refresh",
-    );
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -77,7 +61,12 @@ describe("StartYoutubePlaylistToSpotifySyncUseCase", () => {
     const connections = new Map<ServiceProvider, ServiceConnection>();
     connections.set(
       ServiceProvider.GOOGLE,
-      createConnection(ServiceProvider.GOOGLE, "g-token"),
+      new ServiceConnectionBuilder()
+        .asGoogle()
+        .withId("conn-google")
+        .withUserId("user-123")
+        .withAccessToken("g-token")
+        .build(),
     );
 
     await expect(
@@ -93,21 +82,33 @@ describe("StartYoutubePlaylistToSpotifySyncUseCase", () => {
     const connections = new Map<ServiceProvider, ServiceConnection>([
       [
         ServiceProvider.GOOGLE,
-        createConnection(ServiceProvider.GOOGLE, "g-token"),
+        new ServiceConnectionBuilder()
+          .asGoogle()
+          .withId("conn-google")
+          .withUserId("user-123")
+          .withAccessToken("g-token")
+          .build(),
       ],
       [
         ServiceProvider.SPOTIFY,
-        createConnection(ServiceProvider.SPOTIFY, "sp-token"),
+        new ServiceConnectionBuilder()
+          .asSpotify()
+          .withId("conn-spotify")
+          .withUserId("user-123")
+          .withAccessToken("sp-token")
+          .build(),
       ],
     ]);
 
-    mockGoogleClient.getPlaylistInfo.mockResolvedValue({
-      id: "yt-123",
-      title: "Huge Playlist",
-      channelTile: "Channel",
-      description: "",
-      itemCount: 150,
-    });
+    mockGoogleClient.getPlaylistInfo.mockResolvedValue(
+      new GooglePlaylistInfoBuilder()
+        .withId("yt-123")
+        .withTitle("Huge Playlist")
+        .withChannelTitle("Channel")
+        .withDescription("")
+        .withItemCount(150)
+        .build(),
+    );
 
     await expect(
       useCase.execute({
@@ -124,41 +125,48 @@ describe("StartYoutubePlaylistToSpotifySyncUseCase", () => {
     const connections = new Map<ServiceProvider, ServiceConnection>([
       [
         ServiceProvider.GOOGLE,
-        createConnection(ServiceProvider.GOOGLE, "g-token"),
+        new ServiceConnectionBuilder()
+          .asGoogle()
+          .withId("conn-google")
+          .withUserId("user-123")
+          .withAccessToken("g-token")
+          .build(),
       ],
       [
         ServiceProvider.SPOTIFY,
-        createConnection(
-          ServiceProvider.SPOTIFY,
-          "sp-token",
-          "spotify-user-id",
-        ),
+        new ServiceConnectionBuilder()
+          .asSpotify()
+          .withId("conn-spotify")
+          .withUserId("user-123")
+          .withAccessToken("sp-token")
+          .withProviderAccountId("spotify-user-id")
+          .build(),
       ],
     ]);
 
-    mockGoogleClient.getPlaylistInfo.mockResolvedValue({
-      id: "yt-123",
-      title: "Valid Playlist",
-      channelTile: "Channel",
-      description: "",
-      itemCount: 25,
-    });
+    mockGoogleClient.getPlaylistInfo.mockResolvedValue(
+      new GooglePlaylistInfoBuilder()
+        .withId("yt-123")
+        .withTitle("Valid Playlist")
+        .withChannelTitle("Channel")
+        .withDescription("")
+        .withItemCount(25)
+        .build(),
+    );
 
     mockPlaylistRepo.findByYoutubePlaylistId.mockResolvedValue(
-      new SyncedPlaylist(
-        "playlist-db-1",
-        "user-123",
-        "yt-123",
-        "url",
-        "Valid Playlist",
-        "sp-123",
-        "sp-url",
-        "Valid Playlist",
-        "completed",
-        new Date(),
-        new Date(),
-        new Date(),
-      ),
+      new SyncedPlaylistBuilder()
+        .withId("playlist-db-1")
+        .withUserId("user-123")
+        .withYoutubePlaylistId("yt-123")
+        .withYoutubeUrl("url")
+        .withYoutubeTitle("Valid Playlist")
+        .withSpotifyPlaylistId("sp-123")
+        .withSpotifyUrl("sp-url")
+        .withSpotifyTitle("Valid Playlist")
+        .asCompleted()
+        .withLastSyncedAt(new Date())
+        .build(),
     );
 
     mockSyncQueue.addSyncJob.mockResolvedValue({ id: "job-999" } as any);
@@ -187,4 +195,3 @@ describe("StartYoutubePlaylistToSpotifySyncUseCase", () => {
     });
   });
 });
-

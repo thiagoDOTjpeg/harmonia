@@ -5,8 +5,11 @@ import { ITokenSerializer } from "@/application/ports/serializer/ITokenSerialize
 import { IServiceConnectionRepository } from "@/application/repositories/IServiceConnectionRepository";
 import { IUserRepository } from "@/application/repositories/IUserRepository";
 import { RegisterWithOAuthUseCase } from "@/application/use_cases/auth/RegisterWithOAuthUseCase";
-import { ServiceConnection } from "@/domain/entities/ServiceConnection";
-import { UserBuilder } from "@/tests/builders/UserBuilder";
+import {
+  OAuthNormalizedDataBuilder,
+  ServiceConnectionBuilder,
+  UserBuilder,
+} from "@/tests/builders";
 import { createMockTokenManager } from "@/tests/factories/MockTokenManager";
 import { createMockUserRepository } from "@/tests/factories/MockUserRepositoryFactory";
 import { ERRORS } from "@/types/constant/errors";
@@ -25,18 +28,18 @@ describe("RegisterWithOAuthUseCase", () => {
 
   const fixedNow = new Date("2026-01-01T12:00:00.000Z");
 
-  const validInput: OAuthNormalizedData = {
-    provider: ServiceProvider.GOOGLE,
-    providerAccountId: "google-sub-123",
-    email: "User@Example.com",
-    name: "Test User",
-    accessToken: "access-token-123",
-    refreshToken: "refresh-token-123",
-    expiresIn: 3600,
-    scopes: "openid email profile",
-    metadata: { youtubeChannelId: "yt-123" },
-    returnTo: "/dashboard",
-  };
+  const validInput: OAuthNormalizedData = new OAuthNormalizedDataBuilder()
+    .asGoogle()
+    .withProviderAccountId("google-sub-123")
+    .withEmail("User@Example.com")
+    .withName("Test User")
+    .withAccessToken("access-token-123")
+    .withRefreshToken("refresh-token-123")
+    .withExpiresIn(3600)
+    .withScopes("openid email profile")
+    .withMetadata({ youtubeChannelId: "yt-123" })
+    .withReturnTo("/dashboard")
+    .build();
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -87,20 +90,20 @@ describe("RegisterWithOAuthUseCase", () => {
     mockUserRepository.save.mockImplementation(async (user) => user);
     mockServiceConnectionRepository.createServiceConnection.mockImplementation(
       async (data) =>
-        new ServiceConnection(
-          "conn-1",
-          data.userId,
-          ServiceProvider.GOOGLE,
-          data.providerAccountId as string,
-          (data.email as string | null) ?? null,
-          data.accessToken as string,
-          data.expiresAt as Date,
-          data.scopes as string,
-          null,
-          fixedNow,
-          fixedNow,
-          (data.refreshToken as string | null) ?? null,
-        ),
+        new ServiceConnectionBuilder()
+          .withId("conn-1")
+          .withUserId(data.userId)
+          .asGoogle()
+          .withProviderAccountId(data.providerAccountId as string)
+          .withEmail((data.email as string | null) ?? null)
+          .withAccessToken(data.accessToken as string)
+          .withExpiresAt(data.expiresAt as Date)
+          .withScopes(data.scopes as string)
+          .withMetadata(null)
+          .withCreatedAt(fixedNow)
+          .withUpdatedAt(fixedNow)
+          .withRefreshToken((data.refreshToken as string | null) ?? null)
+          .build(),
     );
     mockTokenManager.sign.mockReturnValue("jwt-token-123");
 

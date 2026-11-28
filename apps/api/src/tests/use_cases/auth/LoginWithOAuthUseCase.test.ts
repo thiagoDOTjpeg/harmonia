@@ -5,8 +5,12 @@ import { ITokenSerializer } from "@/application/ports/serializer/ITokenSerialize
 import { IServiceConnectionRepository } from "@/application/repositories/IServiceConnectionRepository";
 import { IUserRepository } from "@/application/repositories/IUserRepository";
 import { LoginWithOAuthUseCase } from "@/application/use_cases/auth/LoginWithOAuthUseCase";
-import { ServiceConnection } from "@/domain/entities/ServiceConnection";
-import { UserBuilder } from "@/tests/builders/UserBuilder";
+import {
+  AuthResponseBuilder,
+  OAuthNormalizedDataBuilder,
+  ServiceConnectionBuilder,
+  UserBuilder,
+} from "@/tests/builders";
 import { createMockTokenManager } from "@/tests/factories/MockTokenManager";
 import { createMockUserRepository } from "@/tests/factories/MockUserRepositoryFactory";
 import { ERRORS } from "@/types/constant/errors";
@@ -30,18 +34,18 @@ describe("LoginWithOAuthUseCase", () => {
 
   const fixedNow = new Date("2026-01-01T12:00:00.000Z");
 
-  const validInput: OAuthNormalizedData = {
-    provider: ServiceProvider.GOOGLE,
-    providerAccountId: "google-sub-123",
-    email: "user@example.com",
-    name: "Test User",
-    accessToken: "access-token-123",
-    refreshToken: "refresh-token-123",
-    expiresIn: 3600,
-    scopes: "openid email profile",
-    metadata: { youtubeChannelId: "yt-123" },
-    returnTo: "/dashboard",
-  };
+  const validInput: OAuthNormalizedData = new OAuthNormalizedDataBuilder()
+    .asGoogle()
+    .withProviderAccountId("google-sub-123")
+    .withEmail("user@example.com")
+    .withName("Test User")
+    .withAccessToken("access-token-123")
+    .withRefreshToken("refresh-token-123")
+    .withExpiresIn(3600)
+    .withScopes("openid email profile")
+    .withMetadata({ youtubeChannelId: "yt-123" })
+    .withReturnTo("/dashboard")
+    .build();
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -89,59 +93,57 @@ describe("LoginWithOAuthUseCase", () => {
 
   it("should login and create service connection when none exists", async () => {
     const user = new UserBuilder().withEmail("user@example.com").build();
+    const createdConn = new ServiceConnectionBuilder()
+      .withId("conn-1")
+      .withUserId(user.id)
+      .asGoogle()
+      .withProviderAccountId(validInput.providerAccountId)
+      .withEmail(user.email)
+      .withAccessToken("ser:enc:access-token-123")
+      .withExpiresAt(fixedNow)
+      .withScopes(validInput.scopes)
+      .withMetadata(null)
+      .withCreatedAt(fixedNow)
+      .withUpdatedAt(fixedNow)
+      .withRefreshToken("ser:enc:refresh-token-123")
+      .build();
+
     mockUserRepository.findByEmail.mockResolvedValue(user);
     mockServiceConnectionRepository.findByServiceId.mockResolvedValue(null);
-    mockServiceConnectionRepository.createServiceConnection.mockResolvedValue(
-      new ServiceConnection(
-        "conn-1",
-        user.id,
-        ServiceProvider.GOOGLE,
-        validInput.providerAccountId,
-        user.email,
-        "ser:enc:access-token-123",
-        fixedNow,
-        validInput.scopes,
-        null,
-        fixedNow,
-        fixedNow,
-        "ser:enc:refresh-token-123",
-      ),
-    );
+    mockServiceConnectionRepository.createServiceConnection.mockResolvedValue(createdConn);
     mockTokenManager.sign.mockReturnValue("jwt-token-123");
 
     const result = await useCase.execute(validInput);
 
     expect(mockServiceConnectionRepository.createServiceConnection).toHaveBeenCalledTimes(1);
     expect(mockServiceConnectionRepository.updateServiceConnection).not.toHaveBeenCalled();
-    expect(result).toEqual({
-      token: "jwt-token-123",
-      isPasswordSetupRequired: false,
-      user: {
-        id: user.id,
-        email: user.email,
-        name: user.name,
-      },
-      method: OAuthMethod.login,
-      returnTo: "/dashboard",
-    });
+    expect(result).toEqual(
+      new AuthResponseBuilder()
+        .withToken("jwt-token-123")
+        .withPasswordSetupRequired(false)
+        .withUser({ id: user.id, email: user.email, name: user.name })
+        .withMethod(OAuthMethod.login)
+        .withReturnTo("/dashboard")
+        .build(),
+    );
   });
 
   it("should login and update existing service connection when owned by same user", async () => {
     const user = new UserBuilder().withEmail("user@example.com").build();
-    const existingConn = new ServiceConnection(
-      "conn-1",
-      user.id,
-      ServiceProvider.GOOGLE,
-      validInput.providerAccountId,
-      user.email,
-      "old-access",
-      fixedNow,
-      validInput.scopes,
-      null,
-      fixedNow,
-      fixedNow,
-      "old-refresh",
-    );
+    const existingConn = new ServiceConnectionBuilder()
+      .withId("conn-1")
+      .withUserId(user.id)
+      .asGoogle()
+      .withProviderAccountId(validInput.providerAccountId)
+      .withEmail(user.email)
+      .withAccessToken("old-access")
+      .withExpiresAt(fixedNow)
+      .withScopes(validInput.scopes)
+      .withMetadata(null)
+      .withCreatedAt(fixedNow)
+      .withUpdatedAt(fixedNow)
+      .withRefreshToken("old-refresh")
+      .build();
 
     mockUserRepository.findByEmail.mockResolvedValue(user);
     mockServiceConnectionRepository.findByServiceId.mockResolvedValue(existingConn);
@@ -165,20 +167,20 @@ describe("LoginWithOAuthUseCase", () => {
 
   it("should throw InvalidCredentialsError when service connection is linked to another user", async () => {
     const user = new UserBuilder().withEmail("user@example.com").build();
-    const otherUserConn = new ServiceConnection(
-      "conn-1",
-      "another-user-id",
-      ServiceProvider.GOOGLE,
-      validInput.providerAccountId,
-      "other@example.com",
-      "access",
-      fixedNow,
-      validInput.scopes,
-      null,
-      fixedNow,
-      fixedNow,
-      "refresh",
-    );
+    const otherUserConn = new ServiceConnectionBuilder()
+      .withId("conn-1")
+      .withUserId("another-user-id")
+      .asGoogle()
+      .withProviderAccountId(validInput.providerAccountId)
+      .withEmail("other@example.com")
+      .withAccessToken("access")
+      .withExpiresAt(fixedNow)
+      .withScopes(validInput.scopes)
+      .withMetadata(null)
+      .withCreatedAt(fixedNow)
+      .withUpdatedAt(fixedNow)
+      .withRefreshToken("refresh")
+      .build();
 
     mockUserRepository.findByEmail.mockResolvedValue(user);
     mockServiceConnectionRepository.findByServiceId.mockResolvedValue(otherUserConn);
@@ -188,4 +190,3 @@ describe("LoginWithOAuthUseCase", () => {
     );
   });
 });
-

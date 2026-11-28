@@ -3,12 +3,13 @@ import { IAuthUrlProviderFactory } from "@/application/ports/factory/IAuthUrlPro
 import { IAuthUrlProvider } from "@/application/ports/oauth/IAuthUrlProvider";
 import { IStateStore } from "@/application/ports/oauth/IStateStore";
 import { StartOAuthUseCase } from "@/application/use_cases/auth/StartOAuthUseCase";
+import { OAuthStateBuilder } from "@/tests/builders";
+import { createMockAuthUrlFactory, createMockAuthUrlProvider } from "@/tests/factories/MockAuthUrlProviderFactory";
 import { createMockCodeGeneratorFactory } from "@/tests/factories/MockCodeGeneratorFactory";
+import { createMockStateStore } from "@/tests/factories/MockStateStoreFactory";
 import { ERRORS } from "@/types/constant/errors";
 import { OAuthState } from "@/types/oauth/state";
 import { BadRequestError, OAuthMethod, ServiceProvider } from "@harmonia/shared";
-import { createMockAuthUrlFactory, createMockAuthUrlProvider } from "../../factories/MockAuthUrlProviderFactory";
-import { createMockStateStore } from "../../factories/MockStateStoreFactory";
 
 jest.mock("crypto", () => ({
   randomBytes: jest.fn().mockReturnValue(Buffer.from("mocked-entropy-for-test-32b")),
@@ -21,7 +22,6 @@ describe("Start OAuth Use Case", () => {
   let mockAuthUrlProvider: jest.Mocked<IAuthUrlProvider>;
   let mockCodeGenerator: jest.Mocked<ICodeGenerator>;
 
-
   beforeEach(() => {
     jest.clearAllMocks();
 
@@ -31,50 +31,52 @@ describe("Start OAuth Use Case", () => {
     mockCodeGenerator = createMockCodeGeneratorFactory();
 
     useCase = new StartOAuthUseCase(mockOAuthStateStore, MockAuthUrlProviderFactory, mockCodeGenerator);
-  })
+  });
 
   it("should generate the state, persist in the store and return the url for redirect", async () => {
-    const redirectToValue = "http://redirectTo.com.br"
+    const redirectToValue = "http://redirectTo.com.br";
     const expectedState = Buffer.from("mocked-entropy-for-test-32b").toString("base64url");
 
-    MockAuthUrlProviderFactory.getStrategy.mockReturnValue(mockAuthUrlProvider)
-    mockAuthUrlProvider.buildAuthUrl.mockReturnValue(redirectToValue)
-    mockCodeGenerator.generateState.mockReturnValue(expectedState)
+    MockAuthUrlProviderFactory.getStrategy.mockReturnValue(mockAuthUrlProvider);
+    mockAuthUrlProvider.buildAuthUrl.mockReturnValue(redirectToValue);
+    mockCodeGenerator.generateState.mockReturnValue(expectedState);
 
+    const mockState = new OAuthStateBuilder()
+      .asLogin()
+      .withReturnTo("http://returnto.com.br")
+      .withUserId("userid-123,")
+      .build();
 
-    const mockInput = {
-      provider: ServiceProvider.GOOGLE,
-      method: OAuthMethod.login,
-      returnTo: "http://returnto.com.br",
-      userId: "userid-123,"
-    }
+    const { redirectTo } = await useCase.execute(
+      mockState.method,
+      ServiceProvider.GOOGLE,
+      mockState.returnTo,
+      mockState.userId,
+    );
 
-    const { redirectTo } = await useCase.execute(mockInput.method, mockInput.provider, mockInput.returnTo, mockInput.userId);
-
-    expect(MockAuthUrlProviderFactory.getStrategy).toHaveBeenCalledWith(mockInput.provider);
+    expect(MockAuthUrlProviderFactory.getStrategy).toHaveBeenCalledWith(ServiceProvider.GOOGLE);
     expect(mockOAuthStateStore.set).toHaveBeenCalledWith(
       expectedState,
-      { method: mockInput.method, returnTo: mockInput.returnTo, userId: mockInput.userId },
-      600
+      { method: mockState.method, returnTo: mockState.returnTo, userId: mockState.userId },
+      600,
     );
 
     expect(mockAuthUrlProvider.buildAuthUrl).toHaveBeenCalledWith(expectedState);
-
     expect(redirectTo).toEqual(redirectToValue);
-  })
+  });
 
   it("should propagate error when strategy is not found", async () => {
-    const error = new BadRequestError(ERRORS.SERVICE_CONNECTION_INVALID)
+    const error = new BadRequestError(ERRORS.SERVICE_CONNECTION_INVALID);
 
     MockAuthUrlProviderFactory.getStrategy.mockImplementation(() => {
-      throw error
+      throw error;
     });
 
     await expect(useCase.execute(
       OAuthMethod.login,
-      ServiceProvider.SPOTIFY
+      ServiceProvider.SPOTIFY,
     )).rejects.toThrow(error);
 
     expect(mockOAuthStateStore.set).not.toHaveBeenCalled();
   });
-})
+});

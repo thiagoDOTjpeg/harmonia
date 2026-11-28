@@ -4,7 +4,7 @@ import { IEncryptor } from "@/application/ports/crypto/IEncryptor";
 import { ITokenSerializer } from "@/application/ports/serializer/ITokenSerializer";
 import { IServiceConnectionRepository } from "@/application/repositories/IServiceConnectionRepository";
 import { EnsureValidConnectionsUseCase } from "@/application/use_cases/service-connection/EnsureValidConnectionsUseCase";
-import { ServiceConnection } from "@/domain/entities/ServiceConnection";
+import { ServiceConnectionBuilder } from "@/tests/builders";
 import { ERRORS } from "@/types/constant/errors";
 import { TokenEncrypted } from "@/types/encrypter";
 import { ServiceProvider } from "@harmonia/shared";
@@ -20,25 +20,6 @@ describe("EnsureValidConnectionsUseCase", () => {
   let mockSpotifyProvider: jest.Mocked<IAuthProvider>;
 
   const fixedNow = new Date("2026-01-01T12:00:00.000Z");
-
-  const createServiceConnection = (
-    provider: ServiceProvider,
-    overrides: Partial<ServiceConnection> = {},
-  ): ServiceConnection =>
-    new ServiceConnection(
-      overrides.id ?? `conn-${provider}`,
-      overrides.userId ?? "user-123",
-      provider,
-      overrides.providerAccountId ?? `acc-${provider}`,
-      overrides.email ?? "user@example.com",
-      overrides.accessToken ?? "serialized-access-token",
-      overrides.expiresAt ?? new Date("2026-01-01T13:00:00.000Z"),
-      overrides.scopes ?? "scope1 scope2",
-      overrides.metadata ?? null,
-      overrides.createdAt ?? fixedNow,
-      overrides.updatedAt ?? fixedNow,
-      overrides.refreshToken ?? "serialized-refresh-token",
-    );
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -116,9 +97,12 @@ describe("EnsureValidConnectionsUseCase", () => {
   });
 
   it("should throw SERVICE_CONNECTION_INVALID when provider is not configured", async () => {
-    const unknownConn = createServiceConnection(
-      "unknown" as unknown as ServiceProvider,
-    );
+    const unknownConn = new ServiceConnectionBuilder()
+      .withProvider("unknown" as unknown as ServiceProvider)
+      .withId("conn-unknown")
+      .withUserId("user-123")
+      .withProviderAccountId("acc-unknown")
+      .build();
     mockRepository.findAllByUserId.mockResolvedValue([unknownConn]);
 
     await expect(useCase.execute("user-123")).rejects.toThrow(
@@ -127,14 +111,26 @@ describe("EnsureValidConnectionsUseCase", () => {
   });
 
   it("should decrypt and return active connections without refreshing when tokens are not expired", async () => {
-    const googleConn = createServiceConnection(ServiceProvider.GOOGLE, {
-      accessToken: "google-access",
-      refreshToken: "google-refresh",
-    });
-    const spotifyConn = createServiceConnection(ServiceProvider.SPOTIFY, {
-      accessToken: "spotify-access",
-      refreshToken: "spotify-refresh",
-    });
+    const googleConn = new ServiceConnectionBuilder()
+      .asGoogle()
+      .withId("conn-google")
+      .withUserId("user-123")
+      .withProviderAccountId("acc-google")
+      .withAccessToken("google-access")
+      .withRefreshToken("google-refresh")
+      .withCreatedAt(fixedNow)
+      .withUpdatedAt(fixedNow)
+      .build();
+    const spotifyConn = new ServiceConnectionBuilder()
+      .asSpotify()
+      .withId("conn-spotify")
+      .withUserId("user-123")
+      .withProviderAccountId("acc-spotify")
+      .withAccessToken("spotify-access")
+      .withRefreshToken("spotify-refresh")
+      .withCreatedAt(fixedNow)
+      .withUpdatedAt(fixedNow)
+      .build();
 
     mockRepository.findAllByUserId.mockResolvedValue([googleConn, spotifyConn]);
     mockGoogleProvider.isExpired.mockReturnValue(false);
@@ -157,11 +153,16 @@ describe("EnsureValidConnectionsUseCase", () => {
   });
 
   it("should refresh expired token, persist new encrypted tokens, and return updated connection", async () => {
-    const expiredGoogleConn = createServiceConnection(ServiceProvider.GOOGLE, {
-      accessToken: "old-access",
-      refreshToken: "old-refresh",
-      providerAccountId: "google-acc-1",
-    });
+    const expiredGoogleConn = new ServiceConnectionBuilder()
+      .asGoogle()
+      .withId("conn-google")
+      .withUserId("user-123")
+      .withProviderAccountId("google-acc-1")
+      .withAccessToken("old-access")
+      .withRefreshToken("old-refresh")
+      .withCreatedAt(fixedNow)
+      .withUpdatedAt(fixedNow)
+      .build();
 
     mockRepository.findAllByUserId.mockResolvedValue([expiredGoogleConn]);
     mockGoogleProvider.isExpired.mockReturnValue(true);
@@ -175,20 +176,20 @@ describe("EnsureValidConnectionsUseCase", () => {
 
     mockRepository.updateServiceConnection.mockImplementation(
       async (data) =>
-        new ServiceConnection(
-          expiredGoogleConn.id,
-          expiredGoogleConn.userId,
-          expiredGoogleConn.provider,
-          expiredGoogleConn.providerAccountId,
-          expiredGoogleConn.email,
-          data.accessToken as string,
-          data.expiresAt as Date,
-          expiredGoogleConn.scopes,
-          expiredGoogleConn.metadata,
-          expiredGoogleConn.createdAt,
-          new Date(),
-          data.refreshToken as string,
-        ),
+        new ServiceConnectionBuilder()
+          .withId(expiredGoogleConn.id)
+          .withUserId(expiredGoogleConn.userId)
+          .withProvider(expiredGoogleConn.provider)
+          .withProviderAccountId(expiredGoogleConn.providerAccountId)
+          .withEmail(expiredGoogleConn.email)
+          .withAccessToken(data.accessToken as string)
+          .withExpiresAt(data.expiresAt as Date)
+          .withScopes(expiredGoogleConn.scopes)
+          .withMetadata(expiredGoogleConn.metadata)
+          .withCreatedAt(expiredGoogleConn.createdAt)
+          .withUpdatedAt(new Date())
+          .withRefreshToken(data.refreshToken as string)
+          .build(),
     );
 
     const result = await useCase.execute("user-123");
@@ -209,14 +210,16 @@ describe("EnsureValidConnectionsUseCase", () => {
   });
 
   it("should pass Prisma.skip for refreshToken when provider refresh does not return a new refresh_token", async () => {
-    const expiredSpotifyConn = createServiceConnection(
-      ServiceProvider.SPOTIFY,
-      {
-        accessToken: "old-spotify-access",
-        refreshToken: "existing-spotify-refresh",
-        providerAccountId: "spotify-acc-1",
-      },
-    );
+    const expiredSpotifyConn = new ServiceConnectionBuilder()
+      .asSpotify()
+      .withId("conn-spotify")
+      .withUserId("user-123")
+      .withProviderAccountId("spotify-acc-1")
+      .withAccessToken("old-spotify-access")
+      .withRefreshToken("existing-spotify-refresh")
+      .withCreatedAt(fixedNow)
+      .withUpdatedAt(fixedNow)
+      .build();
 
     mockRepository.findAllByUserId.mockResolvedValue([expiredSpotifyConn]);
     mockSpotifyProvider.isExpired.mockReturnValue(true);
@@ -241,7 +244,11 @@ describe("EnsureValidConnectionsUseCase", () => {
   });
 
   it("should propagate error when provider refreshToken fails", async () => {
-    const expiredGoogleConn = createServiceConnection(ServiceProvider.GOOGLE);
+    const expiredGoogleConn = new ServiceConnectionBuilder()
+      .asGoogle()
+      .withId("conn-google")
+      .withUserId("user-123")
+      .build();
 
     mockRepository.findAllByUserId.mockResolvedValue([expiredGoogleConn]);
     mockGoogleProvider.isExpired.mockReturnValue(true);
@@ -253,4 +260,3 @@ describe("EnsureValidConnectionsUseCase", () => {
     expect(mockRepository.updateServiceConnection).not.toHaveBeenCalled();
   });
 });
-

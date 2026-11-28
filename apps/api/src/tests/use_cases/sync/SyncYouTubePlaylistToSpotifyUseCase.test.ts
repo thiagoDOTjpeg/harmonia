@@ -6,8 +6,14 @@ import { IPlaylistTrackRepository } from "@/application/repositories/IPlaylistTr
 import { ITrackRepository } from "@/application/repositories/ITrackRepository";
 import { SyncYouTubePlaylistToSpotifyUseCase } from "@/application/use_cases/sync/SyncYouTubePlaylistToSpotifyUseCase";
 import { PlaylistTrack } from "@/domain/entities/PlaylistTrack";
-import { SyncedPlaylist } from "@/domain/entities/SyncedPlaylist";
-import { Track } from "@/domain/entities/Track";
+import {
+  GooglePlaylistInfoBuilder,
+  GooglePlaylistItemBuilder,
+  SpotifySearchResultBuilder,
+  SyncedPlaylistBuilder,
+  SyncPlaylistJobDataBuilder,
+  TrackBuilder,
+} from "@/tests/builders";
 import { SyncPlaylistJobData } from "@/types/sync-job";
 
 describe("SyncYouTubePlaylistToSpotifyUseCase", () => {
@@ -19,66 +25,14 @@ describe("SyncYouTubePlaylistToSpotifyUseCase", () => {
   let mockSpotifyClient: jest.Mocked<ISpotifyMusicClient>;
   let mockLogger: jest.Mocked<ILogger>;
 
-  const baseJobData: SyncPlaylistJobData = {
-    playlistId: "playlist-db-1",
-    userId: "user-123",
-    youtubePlaylistId: "yt-playlist-123",
-    googleAccessToken: "google-token",
-    spotifyAccessToken: "spotify-token",
-    spotifyUserId: "spotify-user-123",
-  };
-
-  const createTrackEntity = (
-    overrides: Partial<{
-      id: string;
-      youtubeVideoId: string;
-      youtubeTitle: string;
-      youtubeChannel: string | null;
-      spotifyTrackId: string | null;
-      spotifyUri: string | null;
-      spotifyArtist: string | null;
-      spotifyAlbum: string | null;
-      matchScore: number;
-    }> = {},
-  ): Track =>
-    new Track(
-      overrides.id ?? "track-1",
-      overrides.youtubeVideoId ?? "vid-1",
-      overrides.youtubeTitle ?? "Artist - Song 1",
-      overrides.youtubeChannel ?? "ArtistVEVO",
-      overrides.spotifyTrackId ?? null,
-      overrides.spotifyUri ?? null,
-      overrides.spotifyArtist ?? null,
-      overrides.spotifyAlbum ?? null,
-      overrides.matchScore ?? 0,
-      overrides.spotifyTrackId ? new Date() : null,
-      overrides.spotifyTrackId ? "auto" : null,
-      false,
-      false,
-      false,
-      null,
-      new Date(),
-      new Date(),
-    );
-
-  const createSyncedPlaylistEntity = (
-    overrides: Partial<SyncedPlaylist> = {},
-  ): SyncedPlaylist =>
-    new SyncedPlaylist(
-      overrides.id ?? "playlist-db-1",
-      overrides.userId ?? "user-123",
-      overrides.youtubePlaylistId ?? "yt-playlist-123",
-      overrides.youtubeUrl ??
-        "https://www.youtube.com/playlist?list=yt-playlist-123",
-      overrides.youtubeTitle ?? "My YouTube Playlist",
-      overrides.spotifyPlaylistId ?? "sp-playlist-123",
-      overrides.spotifyUrl ?? "https://open.spotify.com/playlist/sp-playlist-123",
-      overrides.spotifyTitle ?? "My YouTube Playlist",
-      overrides.syncStatus ?? "pending",
-      overrides.lastSyncedAt ?? null,
-      new Date(),
-      new Date(),
-    );
+  const baseJobData: SyncPlaylistJobData = new SyncPlaylistJobDataBuilder()
+    .withPlaylistId("playlist-db-1")
+    .withUserId("user-123")
+    .withYoutubePlaylistId("yt-playlist-123")
+    .withGoogleAccessToken("google-token")
+    .withSpotifyAccessToken("spotify-token")
+    .withSpotifyUserId("spotify-user-123")
+    .build();
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -136,72 +90,78 @@ describe("SyncYouTubePlaylistToSpotifyUseCase", () => {
   });
 
   it("should complete full sync flow: fetch from YouTube, search on Spotify, create playlist, and add tracks", async () => {
-    mockGoogleClient.getPlaylistInfo.mockResolvedValue({
-      id: "yt-playlist-123",
-      title: "Rock Classics",
-      channelTile: "MyChannel",
-      description: "Best rock songs",
-      itemCount: 2,
-    });
+    mockGoogleClient.getPlaylistInfo.mockResolvedValue(
+      new GooglePlaylistInfoBuilder()
+        .withId("yt-playlist-123")
+        .withTitle("Rock Classics")
+        .withChannelTitle("MyChannel")
+        .withDescription("Best rock songs")
+        .withItemCount(2)
+        .build(),
+    );
 
     mockGoogleClient.getPlaylistItems.mockResolvedValue([
-      {
-        videoId: "vid-1",
-        title: "Queen - Bohemian Rhapsody",
-        channelTitle: "Queen Official",
-        videoOwnerChannelTitle: "Queen Official",
-      },
-      {
-        videoId: "vid-2",
-        title: "Nirvana - Smells Like Teen Spirit",
-        channelTitle: "NirvanaVEVO",
-        videoOwnerChannelTitle: "NirvanaVEVO",
-      },
+      new GooglePlaylistItemBuilder()
+        .withVideoId("vid-1")
+        .withTitle("Queen - Bohemian Rhapsody")
+        .withChannelTitle("Queen Official")
+        .withVideoOwnerChannelTitle("Queen Official")
+        .build(),
+      new GooglePlaylistItemBuilder()
+        .withVideoId("vid-2")
+        .withTitle("Nirvana - Smells Like Teen Spirit")
+        .withChannelTitle("NirvanaVEVO")
+        .withVideoOwnerChannelTitle("NirvanaVEVO")
+        .build(),
     ]);
 
     mockTrackRepo.findManyByYoutubeIds.mockResolvedValue([]);
     mockPlaylistRepo.findByYoutubePlaylistId.mockResolvedValue(null);
     mockSpotifyClient.createPlaylist.mockResolvedValue("sp-playlist-123");
-    mockPlaylistRepo.create.mockResolvedValue(createSyncedPlaylistEntity());
+    mockPlaylistRepo.create.mockResolvedValue(new SyncedPlaylistBuilder().build());
     mockPlaylistTrackRepo.findByPlaylistId.mockResolvedValue([]);
 
     mockTrackRepo.create.mockImplementation(async (input) =>
-      createTrackEntity({
-        id: `db-${input.youtubeVideoId}`,
-        youtubeVideoId: input.youtubeVideoId,
-        youtubeTitle: input.youtubeTitle,
-        youtubeChannel: input.youtubeChannel,
-      }),
+      new TrackBuilder()
+        .withId(`db-${input.youtubeVideoId}`)
+        .withYoutubeVideoId(input.youtubeVideoId)
+        .withYoutubeTitle(input.youtubeTitle)
+        .withYoutubeChannel(input.youtubeChannel)
+        .build(),
     );
 
     mockSpotifyClient.searchTrack
-      .mockResolvedValueOnce({
-        trackId: "sp-track-1",
-        uri: "spotify:track:1",
-        name: "Bohemian Rhapsody",
-        artist: "Queen",
-        album: "A Night at the Opera",
-        matchScore: 0.95,
-      })
-      .mockResolvedValueOnce({
-        trackId: "sp-track-2",
-        uri: "spotify:track:2",
-        name: "Smells Like Teen Spirit",
-        artist: "Nirvana",
-        album: "Nevermind",
-        matchScore: 0.92,
-      });
+      .mockResolvedValueOnce(
+        new SpotifySearchResultBuilder()
+          .withTrackId("sp-track-1")
+          .withUri("spotify:track:1")
+          .withName("Bohemian Rhapsody")
+          .withArtist("Queen")
+          .withAlbum("A Night at the Opera")
+          .withMatchScore(0.95)
+          .build(),
+      )
+      .mockResolvedValueOnce(
+        new SpotifySearchResultBuilder()
+          .withTrackId("sp-track-2")
+          .withUri("spotify:track:2")
+          .withName("Smells Like Teen Spirit")
+          .withArtist("Nirvana")
+          .withAlbum("Nevermind")
+          .withMatchScore(0.92)
+          .build(),
+      );
 
     mockTrackRepo.updateSpotifyMatch.mockImplementation(
       async (trackId, match) =>
-        createTrackEntity({
-          id: trackId,
-          spotifyTrackId: match.spotifyTrackId,
-          spotifyUri: match.spotifyUri,
-          spotifyArtist: match.spotifyArtist,
-          spotifyAlbum: match.spotifyAlbum,
-          matchScore: match.matchScore,
-        }),
+        new TrackBuilder()
+          .withId(trackId)
+          .withSpotifyTrackId(match.spotifyTrackId)
+          .withSpotifyUri(match.spotifyUri)
+          .withSpotifyArtist(match.spotifyArtist)
+          .withSpotifyAlbum(match.spotifyAlbum)
+          .withMatchScore(match.matchScore)
+          .build(),
     );
 
     const result = await useCase.execute(baseJobData);
@@ -235,62 +195,66 @@ describe("SyncYouTubePlaylistToSpotifyUseCase", () => {
   });
 
   it("should mark status as partial when some tracks are not found on Spotify", async () => {
-    mockGoogleClient.getPlaylistInfo.mockResolvedValue({
-      id: "yt-playlist-123",
-      title: "Mixed Playlist",
-      channelTile: "MyChannel",
-      description: "",
-      itemCount: 2,
-    });
+    mockGoogleClient.getPlaylistInfo.mockResolvedValue(
+      new GooglePlaylistInfoBuilder()
+        .withId("yt-playlist-123")
+        .withTitle("Mixed Playlist")
+        .withChannelTitle("MyChannel")
+        .withDescription("")
+        .withItemCount(2)
+        .build(),
+    );
 
     mockGoogleClient.getPlaylistItems.mockResolvedValue([
-      {
-        videoId: "vid-1",
-        title: "Known Song",
-        channelTitle: "Artist",
-        videoOwnerChannelTitle: "Artist",
-      },
-      {
-        videoId: "vid-2",
-        title: "Obscure Unreleased Remix 2007",
-        channelTitle: "RandomUser",
-        videoOwnerChannelTitle: "RandomUser",
-      },
+      new GooglePlaylistItemBuilder()
+        .withVideoId("vid-1")
+        .withTitle("Known Song")
+        .withChannelTitle("Artist")
+        .withVideoOwnerChannelTitle("Artist")
+        .build(),
+      new GooglePlaylistItemBuilder()
+        .withVideoId("vid-2")
+        .withTitle("Obscure Unreleased Remix 2007")
+        .withChannelTitle("RandomUser")
+        .withVideoOwnerChannelTitle("RandomUser")
+        .build(),
     ]);
 
     mockTrackRepo.findManyByYoutubeIds.mockResolvedValue([]);
     mockPlaylistRepo.findByYoutubePlaylistId.mockResolvedValue(
-      createSyncedPlaylistEntity(),
+      new SyncedPlaylistBuilder().build(),
     );
     mockPlaylistTrackRepo.findByPlaylistId.mockResolvedValue([]);
 
     mockTrackRepo.create.mockImplementation(async (input) =>
-      createTrackEntity({
-        id: `db-${input.youtubeVideoId}`,
-        youtubeVideoId: input.youtubeVideoId,
-        youtubeTitle: input.youtubeTitle,
-      }),
+      new TrackBuilder()
+        .withId(`db-${input.youtubeVideoId}`)
+        .withYoutubeVideoId(input.youtubeVideoId)
+        .withYoutubeTitle(input.youtubeTitle)
+        .build(),
     );
 
     mockSpotifyClient.searchTrack
-      .mockResolvedValueOnce({
-        trackId: "sp-track-1",
-        uri: "spotify:track:1",
-        name: "Known Song",
-        artist: "Artist",
-        album: "Album",
-        matchScore: 0.9,
-      })
+      .mockResolvedValueOnce(
+        new SpotifySearchResultBuilder()
+          .withTrackId("sp-track-1")
+          .withUri("spotify:track:1")
+          .withName("Known Song")
+          .withArtist("Artist")
+          .withAlbum("Album")
+          .withMatchScore(0.9)
+          .build(),
+      )
       .mockResolvedValueOnce(null);
 
     mockTrackRepo.updateSpotifyMatch.mockImplementation(
       async (trackId, match) =>
-        createTrackEntity({
-          id: trackId,
-          spotifyTrackId: match.spotifyTrackId,
-          spotifyUri: match.spotifyUri,
-          matchScore: match.matchScore,
-        }),
+        new TrackBuilder()
+          .withId(trackId)
+          .withSpotifyTrackId(match.spotifyTrackId)
+          .withSpotifyUri(match.spotifyUri)
+          .withMatchScore(match.matchScore)
+          .build(),
     );
 
     const result = await useCase.execute(baseJobData);
@@ -315,29 +279,31 @@ describe("SyncYouTubePlaylistToSpotifyUseCase", () => {
   });
 
   it("should mark status as failed when all tracks fail to match on Spotify", async () => {
-    mockGoogleClient.getPlaylistInfo.mockResolvedValue({
-      id: "yt-playlist-123",
-      title: "Unmatchable Playlist",
-      channelTile: "MyChannel",
-      description: "",
-      itemCount: 1,
-    });
+    mockGoogleClient.getPlaylistInfo.mockResolvedValue(
+      new GooglePlaylistInfoBuilder()
+        .withId("yt-playlist-123")
+        .withTitle("Unmatchable Playlist")
+        .withChannelTitle("MyChannel")
+        .withDescription("")
+        .withItemCount(1)
+        .build(),
+    );
 
     mockGoogleClient.getPlaylistItems.mockResolvedValue([
-      {
-        videoId: "vid-1",
-        title: "Non-music video",
-        channelTitle: "Vlog",
-        videoOwnerChannelTitle: "Vlog",
-      },
+      new GooglePlaylistItemBuilder()
+        .withVideoId("vid-1")
+        .withTitle("Non-music video")
+        .withChannelTitle("Vlog")
+        .withVideoOwnerChannelTitle("Vlog")
+        .build(),
     ]);
 
     mockTrackRepo.findManyByYoutubeIds.mockResolvedValue([]);
     mockPlaylistRepo.findByYoutubePlaylistId.mockResolvedValue(
-      createSyncedPlaylistEntity(),
+      new SyncedPlaylistBuilder().build(),
     );
     mockPlaylistTrackRepo.findByPlaylistId.mockResolvedValue([]);
-    mockTrackRepo.create.mockResolvedValue(createTrackEntity());
+    mockTrackRepo.create.mockResolvedValue(new TrackBuilder().build());
     mockSpotifyClient.searchTrack.mockResolvedValue(null);
 
     const result = await useCase.execute(baseJobData);
@@ -356,60 +322,64 @@ describe("SyncYouTubePlaylistToSpotifyUseCase", () => {
   });
 
   it("should handle duplicate Spotify matches by selecting the best video and incrementing duplicateCount", async () => {
-    mockGoogleClient.getPlaylistInfo.mockResolvedValue({
-      id: "yt-playlist-123",
-      title: "Duplicates Playlist",
-      channelTile: "MyChannel",
-      description: "",
-      itemCount: 2,
-    });
+    mockGoogleClient.getPlaylistInfo.mockResolvedValue(
+      new GooglePlaylistInfoBuilder()
+        .withId("yt-playlist-123")
+        .withTitle("Duplicates Playlist")
+        .withChannelTitle("MyChannel")
+        .withDescription("")
+        .withItemCount(2)
+        .build(),
+    );
 
     mockGoogleClient.getPlaylistItems.mockResolvedValue([
-      {
-        videoId: "vid-reupload",
-        title: "Song Title (Lyrics)",
-        channelTitle: "FanChannel",
-        videoOwnerChannelTitle: "FanChannel",
-      },
-      {
-        videoId: "vid-official",
-        title: "Song Title (Official Video)",
-        channelTitle: "ArtistVEVO",
-        videoOwnerChannelTitle: "ArtistVEVO",
-      },
+      new GooglePlaylistItemBuilder()
+        .withVideoId("vid-reupload")
+        .withTitle("Song Title (Lyrics)")
+        .withChannelTitle("FanChannel")
+        .withVideoOwnerChannelTitle("FanChannel")
+        .build(),
+      new GooglePlaylistItemBuilder()
+        .withVideoId("vid-official")
+        .withTitle("Song Title (Official Video)")
+        .withChannelTitle("ArtistVEVO")
+        .withVideoOwnerChannelTitle("ArtistVEVO")
+        .build(),
     ]);
 
     mockTrackRepo.findManyByYoutubeIds.mockResolvedValue([]);
     mockPlaylistRepo.findByYoutubePlaylistId.mockResolvedValue(
-      createSyncedPlaylistEntity(),
+      new SyncedPlaylistBuilder().build(),
     );
     mockPlaylistTrackRepo.findByPlaylistId.mockResolvedValue([]);
 
     mockTrackRepo.create.mockImplementation(async (input) =>
-      createTrackEntity({
-        id: `db-${input.youtubeVideoId}`,
-        youtubeVideoId: input.youtubeVideoId,
-        youtubeTitle: input.youtubeTitle,
-      }),
+      new TrackBuilder()
+        .withId(`db-${input.youtubeVideoId}`)
+        .withYoutubeVideoId(input.youtubeVideoId)
+        .withYoutubeTitle(input.youtubeTitle)
+        .build(),
     );
 
-    mockSpotifyClient.searchTrack.mockResolvedValue({
-      trackId: "sp-same-track",
-      uri: "spotify:track:same",
-      name: "Song Title",
-      artist: "Artist",
-      album: "Album",
-      matchScore: 0.95,
-    });
+    mockSpotifyClient.searchTrack.mockResolvedValue(
+      new SpotifySearchResultBuilder()
+        .withTrackId("sp-same-track")
+        .withUri("spotify:track:same")
+        .withName("Song Title")
+        .withArtist("Artist")
+        .withAlbum("Album")
+        .withMatchScore(0.95)
+        .build(),
+    );
 
     mockTrackRepo.updateSpotifyMatch.mockImplementation(
       async (trackId, match) =>
-        createTrackEntity({
-          id: trackId,
-          spotifyTrackId: match.spotifyTrackId,
-          spotifyUri: match.spotifyUri,
-          matchScore: match.matchScore,
-        }),
+        new TrackBuilder()
+          .withId(trackId)
+          .withSpotifyTrackId(match.spotifyTrackId)
+          .withSpotifyUri(match.spotifyUri)
+          .withMatchScore(match.matchScore)
+          .build(),
     );
 
     const result = await useCase.execute(baseJobData);
@@ -425,35 +395,39 @@ describe("SyncYouTubePlaylistToSpotifyUseCase", () => {
   });
 
   it("should handle API rate limits and batching (>100 tracks) gracefully", async () => {
-    const videos = Array.from({ length: 120 }, (_, i) => ({
-      videoId: `vid-${i}`,
-      title: `Song ${i}`,
-      channelTitle: "Channel",
-      videoOwnerChannelTitle: "Channel",
-    }));
-
-    const existingTracks = videos.map((v, i) =>
-      createTrackEntity({
-        id: `db-${i}`,
-        youtubeVideoId: v.videoId,
-        youtubeTitle: v.title,
-        spotifyTrackId: `sp-${i}`,
-        spotifyUri: `spotify:track:${i}`,
-        matchScore: 0.9,
-      }),
+    const videos = Array.from({ length: 120 }, (_, i) =>
+      new GooglePlaylistItemBuilder()
+        .withVideoId(`vid-${i}`)
+        .withTitle(`Song ${i}`)
+        .withChannelTitle("Channel")
+        .withVideoOwnerChannelTitle("Channel")
+        .build(),
     );
 
-    mockGoogleClient.getPlaylistInfo.mockResolvedValue({
-      id: "yt-playlist-123",
-      title: "Large Playlist",
-      channelTile: "Channel",
-      description: "",
-      itemCount: 120,
-    });
+    const existingTracks = videos.map((v, i) =>
+      new TrackBuilder()
+        .withId(`db-${i}`)
+        .withYoutubeVideoId(v.videoId)
+        .withYoutubeTitle(v.title)
+        .withSpotifyTrackId(`sp-${i}`)
+        .withSpotifyUri(`spotify:track:${i}`)
+        .withMatchScore(0.9)
+        .build(),
+    );
+
+    mockGoogleClient.getPlaylistInfo.mockResolvedValue(
+      new GooglePlaylistInfoBuilder()
+        .withId("yt-playlist-123")
+        .withTitle("Large Playlist")
+        .withChannelTitle("Channel")
+        .withDescription("")
+        .withItemCount(120)
+        .build(),
+    );
     mockGoogleClient.getPlaylistItems.mockResolvedValue(videos);
     mockTrackRepo.findManyByYoutubeIds.mockResolvedValue(existingTracks);
     mockPlaylistRepo.findByYoutubePlaylistId.mockResolvedValue(
-      createSyncedPlaylistEntity(),
+      new SyncedPlaylistBuilder().build(),
     );
     mockPlaylistTrackRepo.findByPlaylistId.mockResolvedValue(
       [] as PlaylistTrack[],
@@ -493,4 +467,3 @@ describe("SyncYouTubePlaylistToSpotifyUseCase", () => {
     );
   });
 });
-

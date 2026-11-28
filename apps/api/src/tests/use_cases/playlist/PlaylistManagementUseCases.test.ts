@@ -7,9 +7,16 @@ import { DeletePlaylistUseCase } from "@/application/use_cases/playlist/DeletePl
 import { GetPlaylistDetailsUseCase } from "@/application/use_cases/playlist/GetPlaylistDetailsUseCase";
 import { GetTrackCandidatesUseCase } from "@/application/use_cases/playlist/GetTrackCandidatesUseCase";
 import { ManualMatchTrackUseCase } from "@/application/use_cases/playlist/ManualMatchTrackUseCase";
-import { PlaylistTrack } from "@/domain/entities/PlaylistTrack";
 import { ServiceConnection } from "@/domain/entities/ServiceConnection";
-import { Track } from "@/domain/entities/Track";
+import {
+  PlaylistDetailsTrackItemBuilder,
+  PlaylistTrackBuilder,
+  PlaylistWithTracksBuilder,
+  ServiceConnectionBuilder,
+  SpotifyCandidateBuilder,
+  SyncedPlaylistBuilder,
+  TrackBuilder,
+} from "@/tests/builders";
 import { NotFoundError, ServiceProvider } from "@harmonia/shared";
 
 describe("Playlist Management Use Cases", () => {
@@ -69,26 +76,16 @@ describe("Playlist Management Use Cases", () => {
     it("should return playlist details and track stats when owned by user", async () => {
       const useCase = new GetPlaylistDetailsUseCase(mockPlaylistRepo);
 
-      mockPlaylistRepo.findByIdWithTracks!.mockResolvedValue({
-        id: "pl-1",
-        userId: "user-1",
-        youtubePlaylistId: "yt-pl-1",
-        youtubeUrl: "https://youtube.com/playlist?list=yt-pl-1",
-        youtubeTitle: "Rock Hits",
-        spotifyPlaylistId: "sp-pl-1",
-        spotifyUrl: "https://open.spotify.com/playlist/sp-pl-1",
-        spotifyTitle: "Rock Hits",
-        syncStatus: "partial",
-        lastSyncedAt: new Date("2026-01-01T00:00:00Z"),
-        createdAt: new Date("2026-01-01T00:00:00Z"),
-        updatedAt: new Date("2026-01-01T00:00:00Z"),
-        playlistTracks: [
-          {
-            id: "pt-1",
-            position: 0,
-            status: "synced",
-            addedAt: new Date("2026-01-01T00:00:00Z"),
-            track: {
+      const playlistDetails = new PlaylistWithTracksBuilder()
+        .withId("pl-1")
+        .withUserId("user-1")
+        .withSyncStatus("partial")
+        .withPlaylistTracks([
+          new PlaylistDetailsTrackItemBuilder()
+            .withId("pt-1")
+            .withPosition(0)
+            .asSynced()
+            .withTrack({
               id: "t-1",
               youtubeVideoId: "vid-1",
               youtubeTitle: "Queen - Bohemian Rhapsody",
@@ -100,14 +97,13 @@ describe("Playlist Management Use Cases", () => {
               matchScore: 0.95,
               matchedAt: new Date("2026-01-01T00:00:00Z"),
               matchSource: "auto",
-            },
-          },
-          {
-            id: "pt-2",
-            position: 1,
-            status: "failed",
-            addedAt: new Date("2026-01-01T00:00:00Z"),
-            track: {
+            })
+            .build(),
+          new PlaylistDetailsTrackItemBuilder()
+            .withId("pt-2")
+            .withPosition(1)
+            .asFailed()
+            .withTrack({
               id: "t-2",
               youtubeVideoId: "vid-2",
               youtubeTitle: "Rare Underground Track",
@@ -119,10 +115,12 @@ describe("Playlist Management Use Cases", () => {
               matchScore: 0,
               matchedAt: null,
               matchSource: null,
-            },
-          },
-        ],
-      });
+            })
+            .build(),
+        ])
+        .build();
+
+      mockPlaylistRepo.findByIdWithTracks!.mockResolvedValue(playlistDetails);
 
       const result = await useCase.execute("pl-1", "user-1");
 
@@ -142,14 +140,16 @@ describe("Playlist Management Use Cases", () => {
     it("should throw NotFoundError if playlist belongs to another user", async () => {
       const useCase = new GetPlaylistDetailsUseCase(mockPlaylistRepo);
 
-      mockPlaylistRepo.findByIdWithTracks!.mockResolvedValue({
-        id: "pl-1",
-        userId: "other-user",
-        playlistTracks: [],
-      });
+      mockPlaylistRepo.findByIdWithTracks!.mockResolvedValue(
+        new PlaylistWithTracksBuilder()
+          .withId("pl-1")
+          .withUserId("other-user")
+          .withPlaylistTracks([])
+          .build(),
+      );
 
       await expect(useCase.execute("pl-1", "user-1")).rejects.toThrow(
-        NotFoundError
+        NotFoundError,
       );
     });
   });
@@ -159,67 +159,49 @@ describe("Playlist Management Use Cases", () => {
       const useCase = new GetTrackCandidatesUseCase(
         mockPlaylistRepo,
         mockTrackRepo,
-        mockSpotifyClient
+        mockSpotifyClient,
       );
 
-      mockPlaylistRepo.findById!.mockResolvedValue({
-        id: "pl-1",
-        userId: "user-1",
-      } as any);
+      mockPlaylistRepo.findById!.mockResolvedValue(
+        new SyncedPlaylistBuilder().withId("pl-1").withUserId("user-1").build() as any,
+      );
 
       mockTrackRepo.findById!.mockResolvedValue(
-        new Track(
-          "t-2",
-          "vid-2",
-          "Linkin Park - Numb",
-          "Linkin Park",
-          null,
-          null,
-          null,
-          null,
-          0,
-          null,
-          null,
-          false,
-          false,
-          false,
-          null,
-          new Date(),
-          new Date()
-        )
+        new TrackBuilder()
+          .withId("t-2")
+          .withYoutubeVideoId("vid-2")
+          .withYoutubeTitle("Linkin Park - Numb")
+          .withYoutubeChannel("Linkin Park")
+          .asUnmatched()
+          .build(),
       );
 
       mockSpotifyClient.searchCandidates!.mockResolvedValue([
-        {
-          trackId: "sp-numb",
-          uri: "spotify:track:sp-numb",
-          name: "Numb",
-          artist: "Linkin Park",
-          album: "Meteora",
-          imageUrl: null,
-          durationMs: 185000,
-          externalUrl: "https://open.spotify.com/track/sp-numb",
-          matchScore: 0.98,
-        },
+        new SpotifyCandidateBuilder()
+          .withTrackId("sp-numb")
+          .withUri("spotify:track:sp-numb")
+          .withName("Numb")
+          .withArtist("Linkin Park")
+          .withAlbum("Meteora")
+          .withImageUrl(null)
+          .withDurationMs(185000)
+          .withExternalUrl("https://open.spotify.com/track/sp-numb")
+          .withMatchScore(0.98)
+          .build(),
       ]);
 
       const connections = new Map<ServiceProvider, ServiceConnection>([
         [
           ServiceProvider.SPOTIFY,
-          new ServiceConnection(
-            "conn-1",
-            "user-1",
-            ServiceProvider.SPOTIFY,
-            "sp-user-1",
-            "user@test.com",
-            "sp-access-token",
-            new Date(),
-            "scopes",
-            null,
-            new Date(),
-            new Date(),
-            "sp-refresh-token"
-          ),
+          new ServiceConnectionBuilder()
+            .asSpotify()
+            .withId("conn-1")
+            .withUserId("user-1")
+            .withProviderAccountId("sp-user-1")
+            .withEmail("user@test.com")
+            .withAccessToken("sp-access-token")
+            .withRefreshToken("sp-refresh-token")
+            .build(),
         ],
       ]);
 
@@ -237,7 +219,7 @@ describe("Playlist Management Use Cases", () => {
           youtubeTitle: "Linkin Park - Numb",
           channelTitle: "Linkin Park",
         }),
-        "sp-access-token"
+        "sp-access-token",
       );
     });
   });
@@ -249,102 +231,96 @@ describe("Playlist Management Use Cases", () => {
         mockTrackRepo,
         mockPlaylistTrackRepo,
         mockSpotifyClient,
-        mockLogger
+        mockLogger,
       );
 
       mockPlaylistRepo
-        .findByIdWithTracks!.mockResolvedValueOnce({
-          id: "pl-1",
-          userId: "user-1",
-          spotifyPlaylistId: "sp-pl-1",
-          syncStatus: "partial",
-          lastSyncedAt: new Date(),
-          playlistTracks: [],
-        })
-        .mockResolvedValueOnce({
-          id: "pl-1",
-          userId: "user-1",
-          spotifyPlaylistId: "sp-pl-1",
-          syncStatus: "partial",
-          lastSyncedAt: new Date(),
-          playlistTracks: [
-            {
-              id: "pt-2",
-              status: "synced",
-              track: {
-                id: "t-2",
-                spotifyTrackId: "sp-numb",
-                matchSource: "manual",
-              },
-            },
-          ],
-        });
+        .findByIdWithTracks!.mockResolvedValueOnce(
+          new PlaylistWithTracksBuilder()
+            .withId("pl-1")
+            .withUserId("user-1")
+            .withSpotifyPlaylistId("sp-pl-1")
+            .withSyncStatus("partial")
+            .withPlaylistTracks([])
+            .build(),
+        )
+        .mockResolvedValueOnce(
+          new PlaylistWithTracksBuilder()
+            .withId("pl-1")
+            .withUserId("user-1")
+            .withSpotifyPlaylistId("sp-pl-1")
+            .withSyncStatus("partial")
+            .withPlaylistTracks([
+              new PlaylistDetailsTrackItemBuilder()
+                .withId("pt-2")
+                .asSynced()
+                .withTrack({
+                  id: "t-2",
+                  youtubeVideoId: "vid-2",
+                  youtubeTitle: "Linkin Park - Numb",
+                  youtubeChannel: "Linkin Park",
+                  spotifyTrackId: "sp-numb",
+                  spotifyUri: "spotify:track:sp-numb",
+                  spotifyArtist: "Numb — Linkin Park",
+                  spotifyAlbum: "Meteora",
+                  matchScore: 1.0,
+                  matchedAt: new Date(),
+                  matchSource: "manual",
+                })
+                .build(),
+            ])
+            .build(),
+        );
 
       mockTrackRepo.findById!.mockResolvedValue(
-        new Track(
-          "t-2",
-          "vid-2",
-          "Linkin Park - Numb",
-          "Linkin Park",
-          null,
-          null,
-          null,
-          null,
-          0,
-          null,
-          null,
-          false,
-          false,
-          false,
-          null,
-          new Date(),
-          new Date()
-        )
+        new TrackBuilder()
+          .withId("t-2")
+          .withYoutubeVideoId("vid-2")
+          .withYoutubeTitle("Linkin Park - Numb")
+          .withYoutubeChannel("Linkin Park")
+          .asUnmatched()
+          .build(),
       );
 
       mockPlaylistTrackRepo.findByPlaylistAndTrackId!.mockResolvedValue(
-        new PlaylistTrack("pt-2", "pl-1", "t-2", "failed", new Date(), 1)
+        new PlaylistTrackBuilder()
+          .withId("pt-2")
+          .withPlaylistId("pl-1")
+          .withTrackId("t-2")
+          .asFailed()
+          .withPosition(1)
+          .build(),
       );
 
       mockTrackRepo.updateSpotifyMatch.mockResolvedValue(
-        new Track(
-          "t-2",
-          "vid-2",
-          "Linkin Park - Numb",
-          "Linkin Park",
-          "sp-numb",
-          "spotify:track:sp-numb",
-          "Numb — Linkin Park",
-          "Meteora",
-          1.0,
-          new Date(),
-          "manual",
-          false,
-          false,
-          false,
-          null,
-          new Date(),
-          new Date()
-        )
+        new TrackBuilder()
+          .withId("t-2")
+          .withYoutubeVideoId("vid-2")
+          .withYoutubeTitle("Linkin Park - Numb")
+          .withYoutubeChannel("Linkin Park")
+          .asMatched({
+            spotifyTrackId: "sp-numb",
+            spotifyUri: "spotify:track:sp-numb",
+            spotifyArtist: "Numb — Linkin Park",
+            spotifyAlbum: "Meteora",
+            matchScore: 1.0,
+            matchSource: "manual",
+          })
+          .build(),
       );
 
       const connections = new Map<ServiceProvider, ServiceConnection>([
         [
           ServiceProvider.SPOTIFY,
-          new ServiceConnection(
-            "conn-1",
-            "user-1",
-            ServiceProvider.SPOTIFY,
-            "sp-user-1",
-            "user@test.com",
-            "sp-access-token",
-            new Date(),
-            "scopes",
-            null,
-            new Date(),
-            new Date(),
-            "sp-refresh-token"
-          ),
+          new ServiceConnectionBuilder()
+            .asSpotify()
+            .withId("conn-1")
+            .withUserId("user-1")
+            .withProviderAccountId("sp-user-1")
+            .withEmail("user@test.com")
+            .withAccessToken("sp-access-token")
+            .withRefreshToken("sp-refresh-token")
+            .build(),
         ],
       ]);
 
@@ -372,15 +348,15 @@ describe("Playlist Management Use Cases", () => {
         "sp-pl-1",
         ["spotify:track:sp-numb"],
         "sp-access-token",
-        "sp-user-1"
+        "sp-user-1",
       );
       expect(mockPlaylistTrackRepo.updateStatus).toHaveBeenCalledWith(
         "pt-2",
-        "synced"
+        "synced",
       );
       expect(mockPlaylistRepo.updateSyncStatus).toHaveBeenCalledWith(
         "pl-1",
-        expect.objectContaining({ status: "completed" })
+        expect.objectContaining({ status: "completed" }),
       );
       expect(result.syncedToSpotify).toBe(true);
       expect(result.playlistTrackStatus).toBe("synced");
@@ -391,10 +367,9 @@ describe("Playlist Management Use Cases", () => {
     it("should delete playlist when owned by user", async () => {
       const useCase = new DeletePlaylistUseCase(mockPlaylistRepo);
 
-      mockPlaylistRepo.findById!.mockResolvedValue({
-        id: "pl-1",
-        userId: "user-1",
-      } as any);
+      mockPlaylistRepo.findById!.mockResolvedValue(
+        new SyncedPlaylistBuilder().withId("pl-1").withUserId("user-1").build() as any,
+      );
 
       await useCase.execute("pl-1", "user-1");
 
